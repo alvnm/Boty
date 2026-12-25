@@ -1,5 +1,5 @@
 // ===== COMANDO /queue =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { formatDurationSec, formatTrackDuration, formatQueueTracks } from '@/utils/format.js';
@@ -36,7 +36,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   if (!current) {
     await interaction.reply({
       content: '📭 La cola está vacía.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

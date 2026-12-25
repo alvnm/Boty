@@ -1,8 +1,9 @@
 // ===== COMANDO /pause =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
+import { guardVoiceAccess } from './voiceAccess.js';
 
 interface PauseCommandDeps {
   queueManager: QueueManager;
@@ -21,12 +22,13 @@ const data = new SlashCommandBuilder()
 
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const state = deps.queueManager.getState(guildId);
 
   if (!state.queue.current) {
     await interaction.reply({
       content: '❌ No hay nada reproduciéndose.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -34,7 +36,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   if (state.playbackState === 'paused') {
     await interaction.reply({
       content: '⏸️ La reproducción ya está pausada.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -52,7 +54,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   } else {
     await interaction.reply({
       content: '❌ No se pudo pausar la reproducción.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 }

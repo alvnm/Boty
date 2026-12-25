@@ -1,8 +1,9 @@
 // ===== COMANDO /clear =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
+import { guardVoiceAccess } from './voiceAccess.js';
 
 interface ClearCommandDeps {
   queueManager: QueueManager;
@@ -21,12 +22,13 @@ const data = new SlashCommandBuilder()
 
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const queue = deps.queueManager.getQueue(guildId);
 
   if (queue.length === 0) {
     await interaction.reply({
       content: '📭 No hay canciones pendientes.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

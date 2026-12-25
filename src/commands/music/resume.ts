@@ -1,8 +1,9 @@
 // ===== COMANDO /resume =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
+import { guardVoiceAccess } from './voiceAccess.js';
 
 interface ResumeCommandDeps {
   queueManager: QueueManager;
@@ -22,11 +23,13 @@ const data = new SlashCommandBuilder()
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   const state = deps.queueManager.getState(guildId);
+  // Sin canal (p. ej. tras un fallo de conexión) solo se puede continuar si hay algo en cola
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: !!state.queue.current }))) return;
 
   if (!state.queue.current) {
     await interaction.reply({
       content: '❌ No hay nada en cola para reanudar.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -34,7 +37,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   if (state.playbackState === 'playing') {
     await interaction.reply({
       content: '▶️ La reproducción ya está en curso.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -52,7 +55,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   } else {
     await interaction.reply({
       content: '❌ No se pudo reanudar la reproducción.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 }

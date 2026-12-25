@@ -1,8 +1,9 @@
 // ===== COMANDO /skip =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
+import { guardVoiceAccess } from './voiceAccess.js';
 import { formatTrackDuration } from '@/utils/format.js';
 
 interface SkipCommandDeps {
@@ -29,6 +30,7 @@ const data = new SlashCommandBuilder()
 
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const position = interaction.options.getInteger('position');
   const state = deps.queueManager.getState(guildId);
 
@@ -37,7 +39,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   if (!skipped) {
     await interaction.reply({
       content: '❌ No hay nada reproduciéndose.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -47,7 +49,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   if (!result) {
     await interaction.reply({
       content: `❌ Posición inválida. Hay ${state.queue.length} canción(es) pendientes.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

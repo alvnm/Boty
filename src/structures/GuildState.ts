@@ -18,6 +18,8 @@ export class GuildState {
   public readonly queue: Queue;
   public voiceState: VoiceState;
   public playbackState: PlaybackState = 'idle';
+  /** Hay una conexión de voz en curso (aún no lista); su canal está en `voiceState.channelId` */
+  public connecting = false;
   public lastActivity: number = Date.now();
   public textChannelId?: string;
 
@@ -67,6 +69,10 @@ export class GuildState {
   setPlaybackState(state: PlaybackState): void {
     this.playbackState = state;
     this.touch();
+  }
+
+  setConnecting(value: boolean): void {
+    this.connecting = value;
   }
 
   setTextChannelId(channelId: string | undefined): void {

@@ -1,8 +1,9 @@
 // ===== COMANDO /stop =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
+import { guardVoiceAccess } from './voiceAccess.js';
 
 interface StopCommandDeps {
   queueManager: QueueManager;
@@ -21,12 +22,13 @@ const data = new SlashCommandBuilder()
 
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const state = deps.queueManager.getState(guildId);
 
   if (!state.voiceState.connected && state.queue.isEmpty && !deps.musicPlayer.isBusy(guildId)) {
     await interaction.reply({
       content: '❌ No hay nada reproduciéndose ni en cola.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

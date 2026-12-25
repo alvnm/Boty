@@ -3,6 +3,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from '
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
+import { guardVoiceAccess } from './voiceAccess.js';
 import type { LoopMode } from '@/types/index.js';
 
 interface LoopCommandDeps {
@@ -54,6 +55,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     return;
   }
 
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   deps.musicPlayer.setLoopMode(guildId, mode);
 
   const modeLabels: Record<LoopMode, string> = {

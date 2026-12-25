@@ -2,8 +2,8 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { AudioResource } from '@discordjs/voice';
-import type { AutocompleteInteraction } from 'discord.js';
+import type { AudioPlayer, AudioResource } from '@discordjs/voice';
+import { MessageFlags, type AutocompleteInteraction } from 'discord.js';
 import { playCommand, injectPlayDeps } from '@/commands/music/play.js';
 import { YTMusicService, type YoutubeClient } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
@@ -67,9 +67,9 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
 
   const play = async (
     query: string,
-    { next = false, inVoice = true, confirm = async () => {} } = {},
+    { next = false, inVoice = true, confirm = async () => {}, channelId = 'voz-1' } = {},
   ) => {
-    const channel = { id: 'voz-1', permissionsFor: () => ({ has: () => allowed }) };
+    const channel = { id: channelId, permissionsFor: () => ({ has: () => allowed }) };
     await playCommand.execute({
       options: { getString: () => query, getBoolean: () => next },
       member: { voice: { channel: inVoice ? channel : null } },
@@ -179,13 +179,15 @@ describe('orden de los pasos', () => {
   it.each([
     ['no está en un canal de voz', { inVoice: false }, true, 'canal de voz'],
     ['falta permiso para entrar o hablar', {}, false, 'permiso para entrar o hablar'],
-  ])('confirma antes de rechazar a quien %s', async (_caso, options, allowed, message) => {
+  ])('rechaza antes de confirmar y en efímero a quien %s', async (_caso, options, allowed, message) => {
     const { play, steps, replies } = setup({ allowed });
 
     await play('cancion', options);
 
-    expect(steps).toEqual(['confirmar']);
+    // Sin confirmar nada: la respuesta efímera ya cuenta como confirmación
+    expect(steps).toEqual([]);
     expect(replies.at(-1).content).toContain(message);
+    expect(replies.at(-1).flags).toBe(MessageFlags.Ephemeral);
   });
 
   it('con algo sonando solo añade', async () => {
@@ -218,6 +220,7 @@ describe('orden de los pasos', () => {
     const ack = deferred();
 
     const playing = play('cancion', { confirm: () => ack.promise });
+    await flush(); // la petición ya espera la confirmación
     await musicPlayer.stop('guild-1');
     ack.resolve();
     await playing;
@@ -478,5 +481,61 @@ describe('autocompletado', () => {
 
       expect(respond).toHaveBeenCalledExactlyOnceWith([]);
     });
+  });
+});
+
+describe('control de acceso', () => {
+  it('con el bot en su canal, /play desde otro canal se rechaza en efímero y no toca la cola', async () => {
+    const { play, queueManager, replies, voiceManager } = setup();
+    await play('primera');
+    const before = titles(queueManager);
+    voiceManager.connect.mockClear();
+
+    await play('segunda', { channelId: 'voz-2' });
+
+    expect(replies.at(-1).flags).toBe(MessageFlags.Ephemeral);
+    expect(replies.at(-1).content).toContain('otro canal de voz');
+    expect(titles(queueManager)).toEqual(before);
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+  });
+
+  it('mientras conecta a A, /play desde B no lo redirige', async () => {
+    const { play, queueManager, voiceManager, replies } = setup();
+    const connected = deferred();
+    voiceManager.connect.mockImplementationOnce(async (_guild: unknown, channelId: string) => {
+      // Lo que hace la conexión real: el canal de destino fijado y "conectando" hasta que esté lista
+      const state = queueManager.getState('guild-1');
+      state.updateVoiceState({ connected: false, channelId });
+      state.setConnecting(true);
+      await connected.promise;
+      state.setConnecting(false);
+      state.updateVoiceState({ connected: true, channelId });
+      return {} as unknown as AudioPlayer;
+    });
+
+    const first = play('primera', { channelId: 'voz-1' });
+    await flush();
+    await play('segunda', { channelId: 'voz-2' });
+
+    expect(replies.at(-1).content).toContain('otro canal de voz');
+    expect(queueManager.getState('guild-1').voiceState.channelId).toBe('voz-1');
+    connected.resolve();
+    await first;
+  });
+
+  it('tras un fallo de conexión, /play desde otro canal lo trae y conserva la cola', async () => {
+    const { play, queueManager, voiceManager } = setup();
+    voiceManager.connect.mockRejectedValueOnce(new Error('No se pudo conectar al canal de voz'));
+
+    await play('primera', { channelId: 'voz-1' });
+    expect(queueManager.getState('guild-1').voiceState.connected).toBe(false);
+
+    await play('segunda', { channelId: 'voz-2' });
+
+    expect(voiceManager.connect).toHaveBeenLastCalledWith({ id: 'guild-1' }, 'voz-2');
+    // Las dos peticiones siguen en la cola: la del fallo y la nueva
+    expect(titles(queueManager)).toEqual(['Canción 1', 'Canción 1']);
+    expect(queueManager.getState('guild-1').voiceState.channelId).toBe('voz-2');
+    expect(queueManager.getQueue('guild-1').current).not.toBeNull();
   });
 });

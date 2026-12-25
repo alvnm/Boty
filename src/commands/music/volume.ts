@@ -1,8 +1,9 @@
 // ===== COMANDO /volume =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
+import { guardVoiceAccess } from './voiceAccess.js';
 import { validateVolumeInput } from '@/utils/validators.js';
 
 interface VolumeCommandDeps {
@@ -45,11 +46,12 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     return;
   }
 
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const validated = validateVolumeInput(level);
   if (validated === null) {
     await interaction.reply({
       content: '❌ Volumen inválido. Debe ser un número entre 0 y 100.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

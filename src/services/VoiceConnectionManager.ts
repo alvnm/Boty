@@ -38,9 +38,22 @@ export class VoiceConnectionManager {
   }
 
   async connect(guild: Guild, channelId: string): Promise<AudioPlayer> {
+    // Mientras dura la conexión, el canal de destino cuenta como el del bot (control de acceso)
+    const state = this.queueManager.getState(guild.id);
+    state.setConnecting(true);
+    try {
+      return await this.join(guild, channelId);
+    } finally {
+      state.setConnecting(false);
+    }
+  }
+
+  private async join(guild: Guild, channelId: string): Promise<AudioPlayer> {
     const guildId = guild.id;
 
     await this.disconnect(guildId);
+    // `disconnect` borra el canal; el de destino se fija ya para que /play de otro canal no lo cambie
+    this.queueManager.getState(guildId).updateVoiceState({ channelId });
 
     const connection = joinVoiceChannel({
       channelId,

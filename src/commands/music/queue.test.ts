@@ -33,6 +33,8 @@ function setup(count: number) {
   });
   const queue = queueManager.getQueue('guild-1');
   queue.add(Array.from({ length: count }, (_, i) => song(i + 1)));
+  // El bot está en el canal de voz y quien usa los comandos también
+  queueManager.getState('guild-1').updateVoiceState({ connected: true, channelId: 'voz-1' });
 
   injectQueueDeps({ queueManager });
   injectSkipDeps({ queueManager, musicPlayer });
@@ -43,6 +45,7 @@ function setup(count: number) {
     let reply: any;
     await command.execute({
       guildId: 'guild-1',
+      member: { voice: { channel: { id: 'voz-1' } } },
       options: { getInteger: () => option },
       reply: async (value: unknown) => { reply = value; },
     } as any);

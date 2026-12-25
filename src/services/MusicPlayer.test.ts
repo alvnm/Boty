@@ -797,6 +797,8 @@ describe('después de la parada por fallos', () => {
     let reply: any;
     await resumeCommand.execute({
       guildId: GUILD.id,
+      // Quien pide el /resume está en el canal donde estaba el bot
+      member: { voice: { channel: { id: 'voz-1' } } },
       reply: async (value: unknown) => { reply = value; },
     } as any);
     return reply;

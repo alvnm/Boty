@@ -1,5 +1,5 @@
 // ===== EVENTO INTERACTION CREATE =====
-import { Interaction, ChatInputCommandInteraction, AutocompleteInteraction, Client } from 'discord.js';
+import { Interaction, ChatInputCommandInteraction, AutocompleteInteraction, Client, MessageFlags } from 'discord.js';
 import type { EventModule } from '@/types/event.js';
 import { musicCommands } from '@/commands/music/index.js';
 import { utilityCommands } from '@/commands/utility/index.js';
@@ -45,7 +45,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
   if (!guildId) {
     await interaction.reply({
       content: '❌ Este comando solo funciona en servidores.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -58,9 +58,9 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     const errorMessage = '❌ Ocurrió un error al ejecutar el comando.';
 
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: errorMessage, ephemeral: true }).catch(() => {});
+      await interaction.followUp({ content: errorMessage, flags: MessageFlags.Ephemeral }).catch(() => {});
     } else {
-      await interaction.reply({ content: errorMessage, ephemeral: true }).catch(() => {});
+      await interaction.reply({ content: errorMessage, flags: MessageFlags.Ephemeral }).catch(() => {});
     }
   }
 }

@@ -1,5 +1,5 @@
 // ===== COMANDO /nowplaying =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -37,7 +37,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   if (!nowPlaying || !nowPlaying.track) {
     await interaction.reply({
       content: '❌ No hay nada reproduciéndose.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

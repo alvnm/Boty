@@ -1,5 +1,5 @@
 // ===== COMANDO /ping =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 
 const data = new SlashCommandBuilder()
@@ -10,7 +10,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   const sent = await interaction.reply({
     content: '🏓 Pong!',
     fetchReply: true,
-    ephemeral: true,
+    flags: MessageFlags.Ephemeral,
   });
 
   const latency = sent.createdTimestamp - interaction.createdTimestamp;
