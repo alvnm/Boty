@@ -6,7 +6,6 @@ export interface GuildStateData {
   queue: Queue;
   voiceState: VoiceState;
   playbackState: PlaybackState;
-  lastActivity: number;
   textChannelId?: string;
 }
 
@@ -20,7 +19,6 @@ export class GuildState {
   public playbackState: PlaybackState = 'idle';
   /** Hay una conexión de voz en curso (aún no lista); su canal está en `voiceState.channelId` */
   public connecting = false;
-  public lastActivity: number = Date.now();
   public textChannelId?: string;
 
   constructor(
@@ -53,12 +51,10 @@ export class GuildState {
 
   updateVoiceState(partial: Partial<VoiceState>): void {
     this.voiceState = { ...this.voiceState, ...partial };
-    this.touch();
   }
 
   setPlaybackState(state: PlaybackState): void {
     this.playbackState = state;
-    this.touch();
   }
 
   setConnecting(value: boolean): void {
@@ -69,30 +65,9 @@ export class GuildState {
     this.textChannelId = channelId;
   }
 
-  /** Actualiza el timestamp de última actividad */
-  touch(): void {
-    this.lastActivity = Date.now();
-  }
-
   // ===== LIMPIEZA =====
 
   destroy(): void {
     this.queue.reset();
-  }
-
-  // ===== SNAPSHOT PARA DEBUG =====
-
-  toSnapshot(): object {
-    return {
-      guildId: this.voiceState.guildId,
-      connected: this.voiceState.connected,
-      channelId: this.voiceState.channelId,
-      playbackState: this.playbackState,
-      queueLength: this.queue.length,
-      currentTrack: this.queue.current?.title ?? null,
-      volume: this.queue.volume,
-      loopMode: this.queue.loopMode,
-      lastActivity: this.lastActivity,
-    };
   }
 }

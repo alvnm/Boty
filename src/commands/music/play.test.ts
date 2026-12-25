@@ -3,7 +3,13 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { AudioPlayer, AudioResource } from '@discordjs/voice';
-import { MessageFlags, type AutocompleteInteraction } from 'discord.js';
+import {
+  MessageFlags,
+  type AutocompleteInteraction,
+  type ChatInputCommandInteraction,
+  type EmbedBuilder,
+  type TextChannel,
+} from 'discord.js';
 import { playCommand, injectPlayDeps } from '@/commands/music/play.js';
 import { YTMusicService, type YoutubeClient } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
@@ -11,6 +17,13 @@ import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { MusicError, type AudioFormatKind, type IMusicService } from '@/services/YTMusicService.js';
 import { createTrack } from '@/structures/Track.js';
 import type { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
+
+/** Lo que el bot responde o envía a Discord; solo se leen estos campos */
+interface SentPayload {
+  content?: string;
+  flags?: number;
+  embeds?: EmbedBuilder[];
+}
 
 function songs(count: number) {
   return Array.from({ length: count }, (_, i) =>
@@ -24,8 +37,8 @@ function songs(count: number) {
 function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, allowed = true } = {}) {
   const steps: string[] = [];
   const resources: AudioResource[] = [];
-  const replies: any[] = [];
-  const messages: any[] = [];
+  const replies: SentPayload[] = [];
+  const messages: SentPayload[] = [];
 
   const musicService = {
     initialize: vi.fn(async () => {}),
@@ -60,8 +73,8 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
     hasListeners: () => true,
     getChannel: async () => ({
       isTextBased: () => true,
-      send: async (message: unknown) => { messages.push(message); },
-    }) as any,
+      send: async (message: SentPayload) => { messages.push(message); },
+    }) as unknown as TextChannel,
   });
 
   injectPlayDeps({ musicService, queueManager, musicPlayer });
@@ -80,9 +93,9 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
       guild: { id: 'guild-1' },
       channelId: 'texto-1',
       deferReply: async () => { steps.push('confirmar'); await confirm(); },
-      reply: async (reply: unknown) => { replies.push(reply); },
-      editReply: async (reply: unknown) => { replies.push(reply); },
-    } as any);
+      reply: async (reply: SentPayload) => { replies.push(reply); },
+      editReply: async (reply: SentPayload) => { replies.push(reply); },
+    } as unknown as ChatInputCommandInteraction);
   };
 
   return { play, steps, resources, replies, messages, musicService, voiceManager, queueManager, player, musicPlayer };
@@ -135,7 +148,7 @@ describe('primer /play con la cola vacía', () => {
     await play('https://open.spotify.com/track/abc');
 
     expect(steps).toEqual(['confirmar', 'resolver']);
-    expect(replies.at(-1).content).toBe('❌ URL no admitida: solo videos y playlists de YouTube y YouTube Music.');
+    expect(replies.at(-1)?.content).toBe('❌ URL no admitida: solo videos y playlists de YouTube y YouTube Music.');
   });
 
   // Con volumen, @discordjs/voice decodifica también WebM/Opus con FFmpeg
@@ -187,8 +200,8 @@ describe('orden de los pasos', () => {
 
     // Sin confirmar nada: la respuesta efímera ya cuenta como confirmación
     expect(steps).toEqual([]);
-    expect(replies.at(-1).content).toContain(message);
-    expect(replies.at(-1).flags).toBe(MessageFlags.Ephemeral);
+    expect(replies.at(-1)?.content).toContain(message);
+    expect(replies.at(-1)?.flags).toBe(MessageFlags.Ephemeral);
   });
 
   it('con algo sonando solo añade', async () => {
@@ -204,7 +217,7 @@ describe('orden de los pasos', () => {
   it('respeta el orden de llegada aunque la segunda confirmación llegue antes', async () => {
     const { play, musicService, queueManager } = setup();
     // La segunda busca antes: la respuesta depende de lo pedido, no del orden de las búsquedas
-    (musicService as IMusicService).search = async (query) => [{ ...songs(1)[0], id: query, title: query }];
+    musicService.search.mockImplementation(async (...args: unknown[]) => [{ ...songs(1)[0], id: String(args[0]), title: String(args[0]) }]);
     const ack = deferred();
 
     const first = play('primera', { confirm: () => ack.promise });
@@ -228,7 +241,7 @@ describe('orden de los pasos', () => {
 
     expect(queueManager.getQueue('guild-1').current).toBeNull();
     expect(voiceManager.connect).not.toHaveBeenCalled();
-    expect(replies.at(-1).content).toContain('/stop');
+    expect(replies.at(-1)?.content).toContain('/stop');
   });
 });
 
@@ -243,8 +256,8 @@ describe('qué se añade', () => {
 
     expect(titles(queueManager)).toEqual(['Canción 1', 'Canción 2', 'Canción 3']);
     expect(resources).toHaveLength(1);
-    expect(replies.at(-1).embeds[0].data.title).toContain('3 canciones');
-    expect(replies.at(-1).embeds[0].data.description).not.toContain('no caben');
+    expect(replies.at(-1)?.embeds?.[0].data.title).toContain('3 canciones');
+    expect(replies.at(-1)?.embeds?.[0].data.description).not.toContain('no caben');
   });
 
   it('si no caben todas, dice cuántas entraron', async () => {
@@ -255,7 +268,7 @@ describe('qué se añade', () => {
 
     // La actual no cuenta para el límite
     expect(titles(queueManager)).toEqual(['Canción 1', 'Canción 2', 'Canción 3']);
-    expect(replies.at(-1).embeds[0].data.description).toContain('Han entrado 3 de 5');
+    expect(replies.at(-1)?.embeds?.[0].data.description).toContain('Han entrado 3 de 5');
   });
 
   it.each([
@@ -272,7 +285,7 @@ describe('qué se añade', () => {
     await play(PLAYLIST, { next: true });
 
     expect(titles(queueManager)).toEqual(['Canción 1', ...added, 'Canción 2', 'Canción 3']);
-    expect(replies.at(-1).embeds[0].data.title).toContain('como siguiente');
+    expect(replies.at(-1)?.embeds?.[0].data.title).toContain('como siguiente');
   });
 
   it('con la cola llena lo dice', async () => {
@@ -282,7 +295,7 @@ describe('qué se añade', () => {
 
     await play('tres');
 
-    expect(replies.at(-1).content).toContain('llena');
+    expect(replies.at(-1)?.content).toContain('llena');
   });
 
   it.each([
@@ -294,7 +307,7 @@ describe('qué se añade', () => {
 
     await play(query);
 
-    expect(replies.at(-1).content).toContain('No se encontraron resultados');
+    expect(replies.at(-1)?.content).toContain('No se encontraron resultados');
     expect(voiceManager.connect).not.toHaveBeenCalled();
   });
 
@@ -315,8 +328,8 @@ describe('fallos', () => {
 
     await play('cancion');
 
-    expect(messages.at(-1).content).toContain('Canción 1');
-    expect(messages.at(-1).content).toContain('restricción de edad');
+    expect(messages.at(-1)?.content).toContain('Canción 1');
+    expect(messages.at(-1)?.content).toContain('restricción de edad');
   });
 
   it('muestra un mensaje claro si la búsqueda falla', async () => {
@@ -325,7 +338,7 @@ describe('fallos', () => {
 
     await play('cancion');
 
-    expect(replies.at(-1).content).toContain('YouTube está limitando');
+    expect(replies.at(-1)?.content).toContain('YouTube está limitando');
     expect(voiceManager.connect).not.toHaveBeenCalled();
   });
 
@@ -340,7 +353,7 @@ describe('fallos', () => {
     player.emit('error', new Error('aborted'));
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(messages.at(-1).content).toContain('fallo temporal');
+    expect(messages.at(-1)?.content).toContain('fallo temporal');
   });
 });
 
@@ -494,8 +507,8 @@ describe('control de acceso', () => {
 
     await play('segunda', { channelId: 'voz-2' });
 
-    expect(replies.at(-1).flags).toBe(MessageFlags.Ephemeral);
-    expect(replies.at(-1).content).toContain('otro canal de voz');
+    expect(replies.at(-1)?.flags).toBe(MessageFlags.Ephemeral);
+    expect(replies.at(-1)?.content).toContain('otro canal de voz');
     expect(titles(queueManager)).toEqual(before);
     expect(voiceManager.connect).not.toHaveBeenCalled();
   });
@@ -518,7 +531,7 @@ describe('control de acceso', () => {
     await flush();
     await play('segunda', { channelId: 'voz-2' });
 
-    expect(replies.at(-1).content).toContain('otro canal de voz');
+    expect(replies.at(-1)?.content).toContain('otro canal de voz');
     expect(queueManager.getState('guild-1').voiceState.channelId).toBe('voz-1');
     connected.resolve();
     await first;

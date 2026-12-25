@@ -3,7 +3,6 @@ import 'dotenv/config';
 import {
   Client,
   GatewayIntentBits,
-  Partials,
   TextChannel,
 } from 'discord.js';
 import { loadConfig, getConfig } from '@/config/index.js';
@@ -21,14 +20,13 @@ loadConfig();
 const config = getConfig();
 
 // ===== CLIENTE DISCORD =====
+// Solo intents no privilegiados: los comandos llegan como interacciones y el bot
+// solo escucha cambios de voz. No se lee el contenido de los mensajes.
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildVoiceStates,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
   ],
-  partials: [Partials.Channel],
 });
 
 // ===== SERVICIOS =====

@@ -1,21 +1,25 @@
 // ===== PRUEBAS: UTILIDADES DE FORMATO =====
 import { describe, it, expect } from 'vitest';
-import { formatDuration, truncate, createProgressBar, escapeMarkdown, userMention } from '@/utils/format.js';
+import { formatDurationSec, truncate, createProgressBar } from '@/utils/format.js';
 
-describe('formatDuration', () => {
-  it('formatea minutos y segundos como M:SS', () => {
-    expect(formatDuration(0)).toBe('0:00');
-    expect(formatDuration(65_000)).toBe('1:05');
+describe('formatDurationSec', () => {
+  it('formatea minutos y segundos como M:SS, con la duración en segundos', () => {
+    expect(formatDurationSec(0)).toBe('0:00');
+    expect(formatDurationSec(65)).toBe('1:05');
   });
 
   it('añade horas cuando la duración las alcanza', () => {
-    expect(formatDuration(3_600_000)).toBe('1:00:00');
-    expect(formatDuration(3_723_000)).toBe('1:02:03');
+    expect(formatDurationSec(3_600)).toBe('1:00:00');
+    expect(formatDurationSec(3_723)).toBe('1:02:03');
+  });
+
+  it('descarta las fracciones de segundo', () => {
+    expect(formatDurationSec(65.9)).toBe('1:05');
   });
 
   it('devuelve un marcador si la duración no es válida', () => {
-    expect(formatDuration(-1)).toBe('??:??');
-    expect(formatDuration(Number.NaN)).toBe('??:??');
+    expect(formatDurationSec(-1)).toBe('??:??');
+    expect(formatDurationSec(Number.NaN)).toBe('??:??');
   });
 });
 
@@ -36,19 +40,12 @@ describe('createProgressBar', () => {
     expect(createProgressBar(5, 10, 10, '#', '-')).toBe('#####-----');
   });
 
+  it('distingue lleno de vacío con los caracteres por defecto', () => {
+    const bar = createProgressBar(5, 10, 4);
+    expect(bar).toBe('━━──');
+  });
+
   it('usa solo el carácter vacío si no hay duración', () => {
     expect(createProgressBar(0, 0, 4, '#', '-')).toBe('----');
-  });
-});
-
-describe('escapeMarkdown', () => {
-  it('escapa los caracteres de formato de Discord', () => {
-    expect(escapeMarkdown('*a_b*')).toBe('\\*a\\_b\\*');
-  });
-});
-
-describe('userMention', () => {
-  it('construye la mención de usuario con el alias @/', () => {
-    expect(userMention('123')).toBe('<@123>');
   });
 });

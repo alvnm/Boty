@@ -1,12 +1,12 @@
 // ===== UTILIDADES DE FORMATO =====
 
 /**
- * Formatea milisegundos a MM:SS o HH:MM:SS
+ * Formatea segundos a MM:SS o HH:MM:SS
  */
-export function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '??:??';
+export function formatDurationSec(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '??:??';
 
-  const totalSeconds = Math.floor(ms / 1000);
+  const totalSeconds = Math.floor(seconds);
   const hrs = Math.floor(totalSeconds / 3600);
   const mins = Math.floor((totalSeconds % 3600) / 60);
   const secs = totalSeconds % 60;
@@ -15,13 +15,6 @@ export function formatDuration(ms: number): string {
     return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   }
   return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-/**
- * Formatea segundos a MM:SS o HH:MM:SS
- */
-export function formatDurationSec(seconds: number): string {
-  return formatDuration(seconds * 1000);
 }
 
 /**
@@ -54,7 +47,7 @@ export function createProgressBar(
   total: number,
   length = 20,
   filledChar = '━',
-  emptyChar = '━'
+  emptyChar = '─'
 ): string {
   if (total <= 0) return emptyChar.repeat(length);
 
@@ -76,48 +69,4 @@ export function formatQueueTracks(
     .map((track, i) =>
       `${firstPosition + i}. [${formatTrackDuration(track)}] **${truncate(track.title, 50)}** - ${truncate(track.author, 30)}`)
     .join('\n');
-}
-
-/**
- * Formatea timestamp a relative time (hace X tiempo)
- */
-export function formatRelativeTime(timestamp: number): string {
-  const diff = Date.now() - timestamp;
-  const seconds = Math.floor(diff / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-
-  if (days > 0) return `hace ${days}d`;
-  if (hours > 0) return `hace ${hours}h`;
-  if (minutes > 0) return `hace ${minutes}m`;
-  return `hace ${seconds}s`;
-}
-
-/**
- * Escapa markdown de Discord
- */
-export function escapeMarkdown(text: string): string {
-  return text.replace(/[*_~`>|\\]/g, '\\$&');
-}
-
-/**
- * Construye mención de usuario
- */
-export function userMention(userId: string): string {
-  return `<@${userId}>`;
-}
-
-/**
- * Construye mención de canal
- */
-export function channelMention(channelId: string): string {
-  return `<#${channelId}>`;
-}
-
-/**
- * Construye mención de rol
- */
-export function roleMention(roleId: string): string {
-  return `<@&${roleId}>`;
 }

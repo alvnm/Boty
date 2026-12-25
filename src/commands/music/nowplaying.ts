@@ -3,7 +3,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, Message
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
-import { formatDuration, formatTrackDuration, formatNumber, createProgressBar } from '@/utils/format.js';
+import { formatDurationSec, formatTrackDuration, formatNumber, createProgressBar } from '@/utils/format.js';
 
 interface NowPlayingCommandDeps {
   queueManager: QueueManager;
@@ -43,8 +43,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   }
 
   const { track, progress, duration } = nowPlaying;
-  const progressPercent = duration > 0 ? progress / duration : 0;
-  const progressBar = createProgressBar(progress, duration, 20, '━', '─');
+  const progressBar = createProgressBar(progress, duration);
 
   const embed = new EmbedBuilder()
     .setColor(0x1DB954)
@@ -59,7 +58,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
 
   embed.addFields({
     name: '⏱️ Progreso',
-    value: `\`${progressBar}\` ${formatDuration(progress)} / ${formatTrackDuration(track)}`,
+    value: `\`${progressBar}\` ${formatDurationSec(progress / 1000)} / ${formatTrackDuration(track)}`,
     inline: false,
   });
 

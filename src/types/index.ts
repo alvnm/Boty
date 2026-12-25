@@ -7,7 +7,7 @@ export type LoopMode = 'off' | 'track' | 'queue';
 export type PlaybackState = 'idle' | 'playing' | 'paused' | 'buffering' | 'ended';
 
 /** Fuente de la pista */
-export type TrackSource = 'youtube' | 'youtube_music' | 'spotify' | 'soundcloud' | 'unknown';
+export type TrackSource = 'youtube' | 'youtube_music' | 'soundcloud' | 'unknown';
 
 /** Metadatos básicos de una pista */
 export interface TrackMetadata {

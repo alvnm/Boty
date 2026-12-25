@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { AudioPlayer, AudioResource } from '@discordjs/voice';
-import type { Guild } from 'discord.js';
+import type { ChatInputCommandInteraction, EmbedBuilder, Guild, TextChannel } from 'discord.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicError, type IMusicService, type TrackAudio } from '@/services/YTMusicService.js';
@@ -72,8 +72,14 @@ class FakePlayer extends EventEmitter {
   }
 }
 
+/** Lo que el bot envía al canal de texto; solo se leen estos campos */
+interface SentMessage {
+  content?: string;
+  embeds?: { description?: string }[];
+}
+
 function setup({ loop = 'off' as LoopMode } = {}) {
-  const messages: any[] = [];
+  const messages: SentMessage[] = [];
   /** Audios pedidos, en orden; `manual` deja sin resolver los de esos títulos */
   const opened: { title: string; stream: PassThrough; result: ReturnType<typeof deferred<TrackAudio>> }[] = [];
   const manual = new Set<string>();
@@ -115,8 +121,8 @@ function setup({ loop = 'off' as LoopMode } = {}) {
     hasListeners: () => true,
     getChannel: async () => ({
       isTextBased: () => true,
-      send: async (message: unknown) => { messages.push(message); },
-    }) as any,
+      send: async (message: SentMessage) => { messages.push(message); },
+    }) as unknown as TextChannel,
   });
 
   const queue = queueManager.getQueue(GUILD.id);
@@ -167,7 +173,7 @@ describe('avance automático', () => {
 
     expect(player.played).toEqual(['a', 'b']);
     expect(queue.current?.title).toBe('b');
-    expect(messages.at(-1).embeds[0].description).toContain('[b]');
+    expect(messages.at(-1)?.embeds?.[0].description).toContain('[b]');
   });
 
   it('al terminar la cola no queda nada, y lo siguiente que se pide suena', async () => {
@@ -401,7 +407,7 @@ describe('carga en paralelo', () => {
     expect(stream('a').destroyed).toBe(true);
     expect(queue.current?.title).toBe('a');
     expect(queue.length).toBe(1);
-    expect(messages.at(-1).content).toContain('sin permiso');
+    expect(messages.at(-1)?.content).toContain('sin permiso');
 
     await musicPlayer.play(GUILD);
     expect(player.played).toEqual(['a']);
@@ -592,7 +598,7 @@ describe('fallos que no se reintentan', () => {
       await flush();
 
       expect(player.played).toEqual(['b']);
-      const notice = messages.find((m) => m.content).content;
+      const notice = messages.find((m) => m.content)?.content;
       expect(notice).toContain('**a**');
       expect(notice).toContain(new MusicError(category).message);
       await vi.advanceTimersByTimeAsync(10_000);
@@ -674,7 +680,7 @@ describe('tres fallos seguidos', () => {
     expect(context.queue.current?.title).toBe('d');
     expect(context.queue.upcoming.map((t) => t.title)).toEqual(['e']);
     expect(context.voiceManager.disconnect).not.toHaveBeenCalled();
-    const last = context.messages.at(-1).content;
+    const last = context.messages.at(-1)?.content;
     expect(last).toContain('**c**');
     expect(last).toContain(new MusicError('definitivo').message);
     expect(last).toContain('/resume');
@@ -725,7 +731,7 @@ describe('cuenta de fallos seguidos', () => {
 
     expect(context.player.played).toEqual(['a', 'a', 'b', 'b', 'c', 'c']);
     expect(context.queue.current?.title).toBe('d');
-    expect(context.messages.at(-1).content).toContain('/resume');
+    expect(context.messages.at(-1)?.content).toContain('/resume');
   });
 
   it('una canción que empieza y termina sin error reinicia la cuenta', async () => {
@@ -778,8 +784,8 @@ describe('cuenta de fallos seguidos', () => {
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(context.queue.current).toBeNull();
-    expect(context.messages.at(-1).content).toContain('**c**');
-    expect(context.messages.at(-1).content).not.toContain('/resume');
+    expect(context.messages.at(-1)?.content).toContain('**c**');
+    expect(context.messages.at(-1)?.content).not.toContain('/resume');
   });
 });
 
@@ -795,13 +801,13 @@ describe('después de la parada por fallos', () => {
   /** Ejecuta /resume y devuelve la respuesta */
   async function runResume({ queueManager, musicPlayer }: ReturnType<typeof setup>) {
     injectResumeDeps({ queueManager, musicPlayer });
-    let reply: any;
+    let reply!: { content?: string; embeds?: EmbedBuilder[] };
     await resumeCommand.execute({
       guildId: GUILD.id,
       // Quien pide el /resume está en el canal donde estaba el bot
       member: { voice: { channel: { id: 'voz-1' } } },
-      reply: async (value: unknown) => { reply = value; },
-    } as any);
+      reply: async (value: typeof reply) => { reply = value; },
+    } as unknown as ChatInputCommandInteraction);
     return reply;
   }
 
@@ -812,7 +818,7 @@ describe('después de la parada por fallos', () => {
     await flush();
 
     expect(context.player.played).toEqual(['d']);
-    expect(reply.embeds[0].toJSON().description).toContain('d');
+    expect(reply.embeds?.[0]?.toJSON().description).toContain('d');
     expect((await runResume(context)).content).toContain('ya está en curso');
   });
 

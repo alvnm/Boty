@@ -61,28 +61,8 @@ export class QueueManager {
     return this.getState(guildId).queue;
   }
 
-  /** Obtiene todas las colas activas (para stats/debug) */
+  /** Obtiene todas las colas activas */
   getAllStates(): Map<string, GuildState> {
     return new Map(this.states);
-  }
-
-  /** Obtiene estadísticas globales */
-  getStats(): object {
-    let totalQueued = 0;
-    let totalPlaying = 0;
-    let connected = 0;
-
-    for (const state of this.states.values()) {
-      totalQueued += state.queue.length;
-      if (state.queue.current) totalPlaying++;
-      if (state.voiceState.connected) connected++;
-    }
-
-    return {
-      guilds: this.states.size,
-      totalQueued,
-      totalPlaying,
-      connected,
-    };
   }
 }

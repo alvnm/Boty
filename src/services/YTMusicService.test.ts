@@ -88,11 +88,11 @@ function format(itag: number, container: string, audioCodec: string, extra: Part
 
 /** Cliente simulado para abrir audio: el stream entrega datos o el error indicado */
 function audioClient(formats: VideoFormat[], failure?: Error) {
-  const getInfo = vi.fn(async (_url: string) => ({
+  const getInfo = vi.fn(async () => ({
     videoDetails: { ...video('ccccccccccc', 'Pista'), lengthSeconds: 200 },
     formats,
   }));
-  const download = vi.fn((_info: unknown, _options: { format: VideoFormat }) => {
+  const download = vi.fn<(info: unknown, options: { format: VideoFormat }) => PassThrough>(() => {
     const stream = new PassThrough();
     if (failure) process.nextTick(() => stream.destroy(failure));
     else stream.write(Buffer.from('audio'));
@@ -328,8 +328,9 @@ describe('cookies', () => {
     const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes('sw.js_data')) {
-        const data: unknown[] = [[null, null, [[[]]]]];
-        (data as any)[0][2][0][0][13] = 'visitante';
+        const visitor: unknown[] = [];
+        visitor[13] = 'visitante';
+        const data = [[null, null, [[visitor]]]];
         return new Response(JSON.stringify(data));
       }
       const headers = new Headers(init?.headers);

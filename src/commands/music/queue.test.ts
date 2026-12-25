@@ -1,5 +1,6 @@
 // ===== PRUEBAS: /queue, /skip, /clear Y /stop (SIN DISCORD NI RED) =====
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { ChatInputCommandInteraction, EmbedBuilder, Guild } from 'discord.js';
 import { queueCommand, injectQueueDeps } from '@/commands/music/queue.js';
 import { skipCommand, injectSkipDeps } from '@/commands/music/skip.js';
 import { clearCommand, injectClearDeps } from '@/commands/music/clear.js';
@@ -43,13 +44,13 @@ function setup(count: number) {
   injectStopDeps({ queueManager, musicPlayer });
 
   const run = async (command: CommandModule, option: number | null = null) => {
-    let reply: any;
+    let reply!: { content?: string; embeds?: EmbedBuilder[] };
     await command.execute({
       guildId: 'guild-1',
       member: { voice: { channel: { id: 'voz-1' } } },
       options: { getInteger: () => option },
-      reply: async (value: unknown) => { reply = value; },
-    } as any);
+      reply: async (value: typeof reply) => { reply = value; },
+    } as unknown as ChatInputCommandInteraction);
     const embed = reply.embeds?.[0].toJSON();
     const field = (name: string): string | undefined =>
       embed?.fields?.find((f: { name: string }) => f.name.includes(name))?.value;
@@ -149,7 +150,7 @@ describe('/clear', () => {
 
     const { embed } = await run(clearCommand);
 
-    expect(embed.description).toContain('**2**');
+    expect(embed?.description).toContain('**2**');
     expect(queue.current?.title).toBe('Canción 1');
     expect(queue.length).toBe(0);
   });
@@ -166,13 +167,13 @@ describe('/stop', () => {
   it('actúa aunque la canción todavía se esté buscando', async () => {
     const { run, musicPlayer, queue } = setup(0);
     let found!: () => void;
-    const adding = musicPlayer.add({ id: 'guild-1' } as any, () =>
+    const adding = musicPlayer.add({ id: 'guild-1' } as unknown as Guild, () =>
       new Promise((resolve) => { found = () => resolve([song(1)]); }));
 
     const { embed } = await run(stopCommand);
     found();
 
-    expect(embed.title).toContain('detenida');
+    expect(embed?.title).toContain('detenida');
     await expect(adding).resolves.toMatchObject({ status: 'cancelled' });
     expect(queue.isEmpty).toBe(true);
   });
