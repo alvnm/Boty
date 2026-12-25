@@ -1,11 +1,10 @@
 // ===== COMANDO /play =====
 import { SlashCommandBuilder, ChatInputCommandInteraction, AutocompleteInteraction, GuildMember, EmbedBuilder } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
-import type { QueueTrack } from '@/types';
 import type { IMusicService } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
-import { MusicPlayer } from '@/services/MusicPlayer.js';
-import { validateSearchOptions, sanitizeSearchQuery, isYouTubeUrl } from '@/utils/validators.js';
+import { MusicPlayer, type AddResult } from '@/services/MusicPlayer.js';
+import { validateSearchOptions, sanitizeSearchQuery } from '@/utils/validators.js';
 import { formatTrackDuration, truncate } from '@/utils/format.js';
 
 interface PlayCommandDeps {
@@ -22,11 +21,11 @@ export function injectPlayDeps(d: PlayCommandDeps): void {
 
 const data = new SlashCommandBuilder()
   .setName('play')
-  .setDescription('Reproduce una canción de YouTube/YouTube Music')
+  .setDescription('Reproduce una canción o playlist de YouTube/YouTube Music')
   .addStringOption(option =>
     option
       .setName('query')
-      .setDescription('Nombre de la canción o URL de un video de YouTube/YT Music')
+      .setDescription('Nombre de la canción o URL de un video o playlist de YouTube/YT Music')
       .setRequired(true)
       .setAutocomplete(true)
   )
@@ -58,66 +57,58 @@ async function autocomplete(interaction: AutocompleteInteraction): Promise<void>
   }
 }
 
+/** Con o sin `https://`, para no buscar como texto un enlace pegado */
+const URL_QUERY = /^(https?:\/\/|((www|m|music)\.)?(youtube\.com|youtu\.be)\/)/i;
+
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const query = interaction.options.getString('query', true);
+  const query = interaction.options.getString('query', true).trim();
   const playNext = interaction.options.getBoolean('next') ?? false;
+
+  // La confirmación sale antes que nada, pero solo se espera dentro de `resolve`:
+  // así la petición ocupa su turno en la cola según llegó, no según conteste Discord
+  const confirmed = interaction.deferReply();
+  confirmed.catch(() => {}); // se atiende al esperarla
+  const reject = async (content: string) => {
+    await confirmed;
+    await interaction.editReply({ content });
+  };
 
   const member = interaction.member as GuildMember;
   const voiceChannel = member.voice.channel;
-
   if (!voiceChannel) {
-    await interaction.reply({
-      content: '❌ Debes estar en un canal de voz para usar este comando.',
-      ephemeral: true,
-    });
-    return;
+    return reject('❌ Debes estar en un canal de voz para usar este comando.');
   }
 
   const permissions = voiceChannel.permissionsFor(interaction.client.user!);
-  if (!permissions?.has(['Connect', 'Speak'])) {
-    await interaction.reply({
-      content: '❌ No tengo permisos para conectar o hablar en ese canal.',
-      ephemeral: true,
-    });
-    return;
+  if (!permissions?.has(['ViewChannel', 'Connect', 'Speak'])) {
+    return reject('❌ No tengo permiso para entrar o hablar en tu canal. Pide que me den «Ver canal», «Conectar» y «Hablar».');
   }
 
-  await interaction.deferReply();
+  const isUrl = URL_QUERY.test(query);
+  const validation = isUrl ? { valid: true } : validateSearchOptions({ query });
+  if (!validation.valid) {
+    return reject(`❌ ${validation.error}`);
+  }
+
+  const guildId = interaction.guildId!;
+  const state = deps.queueManager.getState(guildId);
+
+  // Solo se anota el canal: la conexión real la hace el reproductor
+  if (!state.voiceState.connected) {
+    state.updateVoiceState({ channelId: voiceChannel.id });
+  } else if (state.voiceState.channelId !== voiceChannel.id) {
+    return reject('❌ Ya estoy en otro canal de voz. Únete a mi canal o usa `/stop` para que me vaya.');
+  }
+
+  state.setTextChannelId(interaction.channelId);
 
   try {
-    const guildId = interaction.guildId!;
-    const state = deps.queueManager.getState(guildId);
-
-    // Solo se anota el canal: la conexión real la hace el reproductor
-    if (!state.voiceState.connected) {
-      state.updateVoiceState({ channelId: voiceChannel.id });
-    } else if (state.voiceState.channelId !== voiceChannel.id) {
-      await interaction.editReply({
-        content: '❌ Ya estoy en otro canal de voz. Únete a mi canal o usa `/stop` para que me vaya.',
-      });
-      return;
-    }
-
-    state.setTextChannelId(interaction.channelId);
-
-    let resolve: () => Promise<QueueTrack[]>;
-
-    if (/^https?:\/\//i.test(query)) {
-      if (!isYouTubeUrl(query)) {
-        await interaction.editReply({ content: '❌ Solo se admiten URL de YouTube y YouTube Music.' });
-        return;
-      }
-      resolve = async () => [await deps.musicService.resolveTrack(query, interaction.user.id)];
-    } else {
-      const validation = validateSearchOptions({ query });
-      if (!validation.valid) {
-        await interaction.editReply({ content: `❌ ${validation.error}` });
-        return;
-      }
-      resolve = () => deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 1);
-    }
-
-    const result = await deps.musicPlayer.add(interaction.guild!, resolve, { next: playNext });
+    const result = await deps.musicPlayer.add(interaction.guild!, async () => {
+      await confirmed;
+      if (isUrl) return deps.musicService.resolveUrl(query, interaction.user.id);
+      const songs = await deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 1);
+      return songs.slice(0, 1);
+    }, { next: playNext });
 
     if (result.status !== 'added') {
       const reasons = {
@@ -129,18 +120,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
       return;
     }
 
-    const { track, position } = result;
-    const embed = new EmbedBuilder()
-      .setColor(0x1DB954)
-      .setTitle(playNext ? '⏭️ Añadida como siguiente' : '✅ Añadida a la cola')
-      .setDescription(`**[${track.title}](${track.url})**\n${track.author}`)
-      .addFields(
-        { name: '⏱️ Duración', value: formatTrackDuration(track), inline: true },
-        { name: '📋 Posición', value: position === 0 ? 'Actual' : `${position}`, inline: true },
-        { name: '👤 Pedida por', value: `<@${interaction.user.id}>`, inline: true }
-      )
-      .setThumbnail(track.thumbnail ?? null)
-      .setTimestamp();
+    const embed = buildAddedEmbed(result, playNext, interaction.user.id);
 
     // Primero empieza la carga: la respuesta a Discord no debe retrasarla
     const playing = deps.musicPlayer.play(interaction.guild!);
@@ -150,9 +130,38 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   } catch (error) {
     console.error('[Command/play] Error:', error);
     await interaction.editReply({
-      content: `❌ Error: ${error instanceof Error ? error.message : 'Error desconocido'}`,
+      content: `❌ ${error instanceof Error ? error.message : 'Error desconocido'}`,
     });
   }
+}
+
+/** Con varias canciones (playlist) muestra la primera y cuántas entraron */
+function buildAddedEmbed(
+  { track, position, added, total }: Extract<AddResult, { status: 'added' }>,
+  playNext: boolean,
+  userId: string,
+): EmbedBuilder {
+  let title = playNext ? '⏭️ Añadida como siguiente' : '✅ Añadida a la cola';
+  let description = `**[${track.title}](${track.url})**\n${track.author}`;
+  if (total > 1) {
+    title = playNext ? `⏭️ ${added} canciones añadidas como siguientes` : `✅ ${added} canciones añadidas a la cola`;
+    description = `Primera: ${description}`;
+    if (added < total) {
+      description += `\n\n⚠️ Han entrado ${added} de ${total}: el resto no cabe en la cola.`;
+    }
+  }
+
+  return new EmbedBuilder()
+    .setColor(0x1DB954)
+    .setTitle(title)
+    .setDescription(description)
+    .addFields(
+      { name: '⏱️ Duración', value: formatTrackDuration(track), inline: true },
+      { name: '📋 Posición', value: position === 0 ? 'Actual' : `${position}`, inline: true },
+      { name: '👤 Pedida por', value: `<@${userId}>`, inline: true }
+    )
+    .setThumbnail(track.thumbnail ?? null)
+    .setTimestamp();
 }
 
 export const playCommand: CommandModule = { data, autocomplete, execute };

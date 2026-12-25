@@ -6,6 +6,8 @@ import { resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
   chooseFormat,
+  parsePlaylistId,
+  parseVideoId,
   SearchType,
   Ytdl,
   YtdlError,
@@ -17,7 +19,7 @@ import { createTrack } from '@/structures/Track.js';
 import type { QueueTrack } from '@/types';
 
 /** Lo que el servicio usa del cliente de YouTube (permite simularlo en pruebas) */
-export type YoutubeClient = Pick<Ytdl, 'search' | 'getInfo' | 'download'>;
+export type YoutubeClient = Pick<Ytdl, 'search' | 'getInfo' | 'getPlaylist' | 'download'>;
 
 /** `webm-opus` se puede enviar a Discord tal cual; `other` necesita FFmpeg */
 export type AudioFormatKind = 'webm-opus' | 'other';
@@ -58,8 +60,8 @@ const CATEGORIES: Partial<Record<YtdlErrorCode, MusicErrorCategory>> = {
 export class MusicError extends Error {
   override readonly name = 'MusicError';
 
-  constructor(readonly category: MusicErrorCategory, options?: ErrorOptions) {
-    super(USER_MESSAGES[category], options);
+  constructor(readonly category: MusicErrorCategory, options?: ErrorOptions, message = USER_MESSAGES[category]) {
+    super(message, options);
   }
 }
 
@@ -68,6 +70,10 @@ export function toMusicError(error: unknown): MusicError {
   const category = YtdlError.is(error) ? CATEGORIES[error.code] : undefined;
   return new MusicError(category ?? 'temporal', { cause: error });
 }
+
+const UNSUPPORTED_URL =
+  'URL no admitida: solo videos y playlists de YouTube y YouTube Music.';
+const UNAVAILABLE_PLAYLIST = 'No se pudo abrir la playlist (privada, borrada o inexistente).';
 
 export interface MusicServiceOptions {
   /** `name=value; ...` o el contenido de un export Netscape; tiene prioridad sobre el archivo */
@@ -80,7 +86,8 @@ export interface MusicServiceOptions {
 export interface IMusicService {
   initialize(): Promise<void>;
   search(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
-  resolveTrack(url: string, requestedBy: string): Promise<QueueTrack>;
+  /** Un video, o todas las canciones si es la página de una playlist */
+  resolveUrl(url: string, requestedBy: string): Promise<QueueTrack[]>;
   openAudio(track: QueueTrack): Promise<TrackAudio>;
 }
 
@@ -111,14 +118,25 @@ export class YTMusicService implements IMusicService {
     }
   }
 
-  /** Metadatos de un video a partir de su URL */
-  async resolveTrack(url: string, requestedBy: string): Promise<QueueTrack> {
+  /** Metadatos a partir de una URL; un video con `list=` es solo ese video */
+  async resolveUrl(url: string, requestedBy: string): Promise<QueueTrack[]> {
+    const kind = urlKind(url);
+    if (!kind) throw new MusicError('definitivo', undefined, UNSUPPORTED_URL);
+
+    const source = url.includes('music.youtube.com') ? 'youtube_music' : 'youtube';
     try {
+      if (kind === 'playlist') {
+        const { videos } = await this.getClient().getPlaylist(url);
+        return videos.map((video) => toTrack(video, source, requestedBy));
+      }
       const { videoDetails } = await this.getClient().getInfo(url);
-      const source = url.includes('music.youtube.com') ? 'youtube_music' : 'youtube';
-      return toTrack(videoDetails, source, requestedBy);
+      return [toTrack(videoDetails, source, requestedBy)];
     } catch (error) {
-      throw toMusicError(error);
+      const musicError = toMusicError(error);
+      if (kind === 'playlist' && musicError.category === 'definitivo') {
+        throw new MusicError('definitivo', { cause: error }, UNAVAILABLE_PLAYLIST);
+      }
+      throw musicError;
     }
   }
 
@@ -167,6 +185,19 @@ export class YTMusicService implements IMusicService {
       return anonymous();
     }
   }
+}
+
+/** Qué pide una URL; `undefined` si no es un video ni la página de una playlist */
+function urlKind(url: string): 'video' | 'playlist' | undefined {
+  const parsed = URL.parse(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+  if (!parsed) return undefined;
+
+  // Las funciones de la librería comprueban además que el dominio sea de YouTube
+  if (parsed.pathname === '/playlist') return parsePlaylistId(url) ? 'playlist' : undefined;
+  if (parseVideoId(url)) return 'video';
+  // El directo de un canal no lleva el ID en la URL, pero `getInfo` lo admite
+  const channelLive = /^\/(@[^/]+|(channel|c|user)\/[^/]+)\/live\/?$/.test(parsed.pathname);
+  return channelLive && /(^|\.)youtube\.com$/.test(parsed.hostname) ? 'video' : undefined;
 }
 
 /** Devuelve las cookies configuradas como cabecera `name=value; ...` */

@@ -19,7 +19,7 @@ function songs(count: number) {
   );
 }
 
-function setup({ format = 'webm-opus' as AudioFormatKind } = {}) {
+function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, allowed = true } = {}) {
   const steps: string[] = [];
   const resources: AudioResource[] = [];
   const replies: any[] = [];
@@ -28,11 +28,11 @@ function setup({ format = 'webm-opus' as AudioFormatKind } = {}) {
   const musicService = {
     initialize: vi.fn(async () => {}),
     search: vi.fn(async () => { steps.push('buscar'); return songs(3); }),
-    resolveTrack: vi.fn(async () => { steps.push('resolver'); return songs(1)[0]; }),
+    resolveUrl: vi.fn(async () => { steps.push('resolver'); return songs(1); }),
     openAudio: vi.fn(async () => { steps.push('abrir'); return { stream: new PassThrough(), format }; }),
   } satisfies IMusicService;
 
-  const queueManager = new QueueManager({ onIdleDisconnect: async () => {} });
+  const queueManager = new QueueManager({ onIdleDisconnect: async () => {}, maxQueueSize });
 
   const player = Object.assign(new EventEmitter(), {
     state: { status: 'idle' },
@@ -40,6 +40,7 @@ function setup({ format = 'webm-opus' as AudioFormatKind } = {}) {
   });
   let connected = false;
   const voiceManager = {
+    disconnect: vi.fn(async () => {}),
     getPlayer: () => (connected ? player : undefined),
     connect: vi.fn(async (_guild: unknown, channelId: string) => {
       steps.push('conectar');
@@ -61,22 +62,26 @@ function setup({ format = 'webm-opus' as AudioFormatKind } = {}) {
 
   injectPlayDeps({ musicService, queueManager, musicPlayer });
 
-  const play = async (query: string) => {
+  const play = async (
+    query: string,
+    { next = false, inVoice = true, confirm = async () => {} } = {},
+  ) => {
+    const channel = { id: 'voz-1', permissionsFor: () => ({ has: () => allowed }) };
     await playCommand.execute({
-      options: { getString: () => query, getBoolean: () => null },
-      member: { voice: { channel: { id: 'voz-1', permissionsFor: () => ({ has: () => true }) } } },
+      options: { getString: () => query, getBoolean: () => next },
+      member: { voice: { channel: inVoice ? channel : null } },
       client: { user: { id: 'bot' } },
       user: { id: 'user-1' },
       guildId: 'guild-1',
       guild: { id: 'guild-1' },
       channelId: 'texto-1',
-      deferReply: async () => {},
+      deferReply: async () => { steps.push('confirmar'); await confirm(); },
       reply: async (reply: unknown) => { replies.push(reply); },
       editReply: async (reply: unknown) => { replies.push(reply); },
     } as any);
   };
 
-  return { play, steps, resources, replies, messages, musicService, voiceManager, queueManager, player };
+  return { play, steps, resources, replies, messages, musicService, voiceManager, queueManager, player, musicPlayer };
 }
 
 beforeEach(() => {
@@ -100,7 +105,7 @@ describe('primer /play con la cola vacía', () => {
 
     await play('Simon & Garfunkel');
 
-    expect(steps).toEqual(['buscar', 'conectar', 'abrir', 'reproducir']);
+    expect(steps).toEqual(['confirmar', 'buscar', 'conectar', 'abrir', 'reproducir']);
     expect(voiceManager.connect).toHaveBeenCalledWith({ id: 'guild-1' }, 'voz-1');
     expect(resources).toHaveLength(1);
     const queue = queueManager.getQueue('guild-1');
@@ -113,16 +118,20 @@ describe('primer /play con la cola vacía', () => {
 
     await play('https://music.youtube.com/watch?v=aaaaaaaaaa0');
 
-    expect(steps).toEqual(['resolver', 'conectar', 'abrir', 'reproducir']);
+    expect(steps).toEqual(['confirmar', 'resolver', 'conectar', 'abrir', 'reproducir']);
   });
 
   it('rechaza las URL que no son de YouTube', async () => {
-    const { play, steps, replies } = setup();
+    const { play, steps, replies, musicService } = setup();
+    musicService.resolveUrl.mockImplementationOnce(async () => {
+      steps.push('resolver');
+      throw new MusicError('definitivo', undefined, 'URL no admitida: solo videos y playlists de YouTube y YouTube Music.');
+    });
 
     await play('https://open.spotify.com/track/abc');
 
-    expect(steps).toEqual([]);
-    expect(replies.at(-1).content).toContain('YouTube');
+    expect(steps).toEqual(['confirmar', 'resolver']);
+    expect(replies.at(-1).content).toBe('❌ URL no admitida: solo videos y playlists de YouTube y YouTube Music.');
   });
 
   // Con volumen, @discordjs/voice decodifica también WebM/Opus con FFmpeg
@@ -133,6 +142,162 @@ describe('primer /play con la cola vacía', () => {
 
     expect(resources[0].edges.map((edge) => edge.type)).toEqual(['ffmpeg pcm', 'volume transformer', 'opus encoder']);
     expect(resources[0].volume?.volume).toBe(0.5);
+  });
+});
+
+/** Deja que se resuelvan las promesas pendientes */
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+const titles = (queueManager: QueueManager) => {
+  const { current, upcoming } = queueManager.getQueue('guild-1');
+  return [current, ...upcoming].map((track) => track?.title);
+};
+
+describe('orden de los pasos', () => {
+  it('no resuelve nada hasta que Discord ha recibido la confirmación', async () => {
+    const { play, steps } = setup();
+    const ack = deferred();
+
+    const playing = play('cancion', { confirm: () => ack.promise });
+    await flush();
+    expect(steps).toEqual(['confirmar']);
+
+    ack.resolve();
+    await playing;
+    expect(steps).toEqual(['confirmar', 'buscar', 'conectar', 'abrir', 'reproducir']);
+  });
+
+  it.each([
+    ['no está en un canal de voz', { inVoice: false }, true, 'canal de voz'],
+    ['falta permiso para entrar o hablar', {}, false, 'permiso para entrar o hablar'],
+  ])('confirma antes de rechazar a quien %s', async (_caso, options, allowed, message) => {
+    const { play, steps, replies } = setup({ allowed });
+
+    await play('cancion', options);
+
+    expect(steps).toEqual(['confirmar']);
+    expect(replies.at(-1).content).toContain(message);
+  });
+
+  it('con algo sonando solo añade', async () => {
+    const { play, steps } = setup();
+    await play('cancion');
+    steps.length = 0;
+
+    await play('otra');
+
+    expect(steps).toEqual(['confirmar', 'buscar']);
+  });
+
+  it('respeta el orden de llegada aunque la segunda confirmación llegue antes', async () => {
+    const { play, musicService, queueManager } = setup();
+    // La segunda busca antes: la respuesta depende de lo pedido, no del orden de las búsquedas
+    (musicService as IMusicService).search = async (query) => [{ ...songs(1)[0], id: query, title: query }];
+    const ack = deferred();
+
+    const first = play('primera', { confirm: () => ack.promise });
+    const second = play('segunda');
+    await flush();
+    ack.resolve();
+    await Promise.all([first, second]);
+
+    expect(titles(queueManager)).toEqual(['primera', 'segunda']);
+  });
+
+  it('/stop mientras se confirma descarta la petición', async () => {
+    const { play, musicPlayer, queueManager, replies, voiceManager } = setup();
+    const ack = deferred();
+
+    const playing = play('cancion', { confirm: () => ack.promise });
+    await musicPlayer.stop('guild-1');
+    ack.resolve();
+    await playing;
+
+    expect(queueManager.getQueue('guild-1').current).toBeNull();
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+    expect(replies.at(-1).content).toContain('/stop');
+  });
+});
+
+describe('qué se añade', () => {
+  const PLAYLIST = 'https://www.youtube.com/playlist?list=PLabcdefghijklmnop';
+
+  it('una playlist entra entera, en orden, y empieza la primera', async () => {
+    const { play, musicService, queueManager, replies, resources } = setup();
+    musicService.resolveUrl.mockResolvedValueOnce(songs(3));
+
+    await play(PLAYLIST);
+
+    expect(titles(queueManager)).toEqual(['Canción 1', 'Canción 2', 'Canción 3']);
+    expect(resources).toHaveLength(1);
+    expect(replies.at(-1).embeds[0].data.title).toContain('3 canciones');
+    expect(replies.at(-1).embeds[0].data.description).not.toContain('no caben');
+  });
+
+  it('si no caben todas, dice cuántas entraron', async () => {
+    const { play, musicService, queueManager, replies } = setup({ maxQueueSize: 2 });
+    musicService.resolveUrl.mockResolvedValueOnce(songs(5));
+
+    await play(PLAYLIST);
+
+    // La actual no cuenta para el límite
+    expect(titles(queueManager)).toEqual(['Canción 1', 'Canción 2', 'Canción 3']);
+    expect(replies.at(-1).embeds[0].data.description).toContain('Han entrado 3 de 5');
+  });
+
+  it.each([
+    ['una canción', 1, ['nueva 1']],
+    ['una playlist, en su orden', 2, ['nueva 1', 'nueva 2']],
+  ])('next coloca después de la actual %s', async (_caso, count, added) => {
+    const { play, musicService, queueManager, replies } = setup();
+    musicService.resolveUrl.mockResolvedValueOnce(songs(3));
+    await play(PLAYLIST);
+    musicService.resolveUrl.mockResolvedValueOnce(
+      songs(count).map((song, i) => ({ ...song, title: `nueva ${i + 1}` })),
+    );
+
+    await play(PLAYLIST, { next: true });
+
+    expect(titles(queueManager)).toEqual(['Canción 1', ...added, 'Canción 2', 'Canción 3']);
+    expect(replies.at(-1).embeds[0].data.title).toContain('como siguiente');
+  });
+
+  it('con la cola llena lo dice', async () => {
+    const { play, replies } = setup({ maxQueueSize: 1 });
+    await play('uno');
+    await play('dos');
+
+    await play('tres');
+
+    expect(replies.at(-1).content).toContain('llena');
+  });
+
+  it.each([
+    ['cancion', 'search'],
+    [PLAYLIST, 'resolveUrl'],
+  ] as const)('avisa si no hay resultados: %s', async (query, operation) => {
+    const { play, musicService, replies, voiceManager } = setup();
+    musicService[operation].mockResolvedValueOnce([]);
+
+    await play(query);
+
+    expect(replies.at(-1).content).toContain('No se encontraron resultados');
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+  });
+
+  it('una URL sin protocolo no se busca como texto', async () => {
+    const { play, musicService } = setup();
+
+    await play('youtu.be/aaaaaaaaaa0');
+
+    expect(musicService.resolveUrl).toHaveBeenCalledWith('youtu.be/aaaaaaaaaa0', 'user-1');
+    expect(musicService.search).not.toHaveBeenCalled();
   });
 });
 

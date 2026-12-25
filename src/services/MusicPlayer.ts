@@ -21,8 +21,11 @@ export interface MusicPlayerOptions {
 }
 
 export type AddResult =
-  /** `position` es la de /queue: 0 es la actual y 1 la siguiente */
-  | { status: 'added'; track: QueueTrack; position: number }
+  /**
+   * `track` es la primera que entró y `position` la suya en /queue (0 es la actual).
+   * `added` puede ser menor que `total` si no cabían todas.
+   */
+  | { status: 'added'; track: QueueTrack; position: number; added: number; total: number }
   | { status: 'full' | 'not-found' | 'cancelled' };
 
 /** Con cuánto tiempo de sobra se abre el audio de la siguiente canción */
@@ -79,7 +82,7 @@ export class MusicPlayer {
   }
 
   /**
-   * Resuelve una petición y añade su primera canción. Las búsquedas van en
+   * Resuelve una petición y añade sus canciones, en su orden. Las búsquedas van en
    * paralelo, pero entran en la cola en el orden en que se pidieron.
    */
   add(guild: Guild, resolve: () => Promise<QueueTrack[]>, { next = false } = {}): Promise<AddResult> {
@@ -92,17 +95,18 @@ export class MusicPlayer {
     resolved.catch(() => {}); // se atiende al llegar su turno
 
     const result = session.adding.then(async (): Promise<AddResult> => {
-      const [track] = await resolved;
+      const tracks = await resolved;
       if (this.sessions.get(guildId) !== session) return { status: 'cancelled' };
+      const [track] = tracks;
       if (!track) return { status: 'not-found' };
 
       const queue = this.queueManager.getQueue(guildId);
-      const added = next ? queue.insertNext(track) : queue.add(track);
+      const added = next ? queue.insertNext(tracks) : queue.add(tracks);
       if (added === 0) return { status: 'full' };
 
       this.syncPreparation(guildId);
       const position = queue.upcoming.findIndex((t) => t.id === track.id) + 1;
-      return { status: 'added', track, position };
+      return { status: 'added', track, position, added, total: tracks.length };
     }).finally(() => { session.pendingAdds--; });
 
     session.adding = result.catch(() => {});

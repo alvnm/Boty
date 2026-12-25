@@ -166,20 +166,83 @@ describe('categorías de error', () => {
   });
 });
 
-describe('resolver una URL', () => {
-  it('devuelve los datos del video', async () => {
-    const { client } = audioClient([]);
+/** Cliente simulado con una playlist de dos videos */
+function urlClient() {
+  const getPlaylist = vi.fn(async () => ({
+    videos: [video('ddddddddddd', 'Primera'), video('eeeeeeeeeee', 'Segunda')],
+  }));
+  const getInfo = vi.fn(async () => ({ videoDetails: video('ccccccccccc', 'Pista'), formats: [] }));
+  return { client: { getPlaylist, getInfo } as unknown as YoutubeClient, getPlaylist, getInfo };
+}
 
-    await expect(serviceWith(client).resolveTrack(track.url, 'user-2')).resolves.toMatchObject({
-      title: 'Pista', author: 'Artista', duration: 200, requestedBy: 'user-2', url: track.url,
+describe('resolver una URL', () => {
+  it.each([
+    'https://www.youtube.com/playlist?list=PLabcdefghijklmnop',
+    'https://music.youtube.com/playlist?list=OLAK5uy_abcdefghijklmnop&si=x',
+    'youtube.com/playlist?list=PLabcdefghijklmnop',
+  ])('una página de playlist se resuelve entera y en orden: %s', async (url) => {
+    const { client, getInfo } = urlClient();
+
+    const tracks = await serviceWith(client).resolveUrl(url, 'user-2');
+
+    expect(tracks.map((t) => t.title)).toEqual(['Primera', 'Segunda']);
+    expect(tracks[0]).toMatchObject({
+      requestedBy: 'user-2',
+      source: url.includes('music.') ? 'youtube_music' : 'youtube',
+      url: expect.stringContaining('/watch?v=ddddddddddd'),
     });
+    expect(getInfo).not.toHaveBeenCalled();
   });
 
-  it('clasifica el fallo', async () => {
-    const { client, getInfo } = audioClient([]);
+  it.each([
+    'https://www.youtube.com/watch?v=ccccccccccc',
+    'https://www.youtube.com/watch?v=ccccccccccc&list=PLabcdefghijklmnop&index=3',
+    'https://music.youtube.com/watch?v=ccccccccccc&list=RDAMVMccccccccccc',
+    'https://youtu.be/ccccccccccc?list=PLabcdefghijklmnop',
+    'https://m.youtube.com/watch?v=ccccccccccc',
+    'https://www.youtube.com/shorts/ccccccccccc',
+    'https://www.youtube.com/@canal/live',
+  ])('una URL de video añade solo ese video: %s', async (url) => {
+    const { client, getPlaylist } = urlClient();
+
+    const tracks = await serviceWith(client).resolveUrl(url, 'user-2');
+
+    expect(tracks).toMatchObject([{ title: 'Pista', requestedBy: 'user-2' }]);
+    expect(getPlaylist).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://open.spotify.com/track/abc',
+    'https://www.youtube.com/',
+    'https://www.youtube.com/@canal',
+    'https://www.youtube.com/results?search_query=x',
+    'https://www.youtube.com/playlist?list=WL',
+    'https://youtube.com.example.com/watch?v=ccccccccccc',
+  ])('rechaza con un mensaje claro y sin consultar YouTube: %s', async (url) => {
+    const { client, getInfo, getPlaylist } = urlClient();
+
+    await expect(serviceWith(client).resolveUrl(url, 'user-2')).rejects.toMatchObject({
+      name: 'MusicError',
+      message: expect.stringContaining('URL no admitida'),
+    });
+    expect(getInfo).not.toHaveBeenCalled();
+    expect(getPlaylist).not.toHaveBeenCalled();
+  });
+
+  it('clasifica el fallo de un video', async () => {
+    const { client, getInfo } = urlClient();
     getInfo.mockRejectedValueOnce(new YtdlError('AGE_RESTRICTED', 'edad'));
 
-    await expect(serviceWith(client).resolveTrack(track.url, 'user-2')).rejects.toMatchObject({ category: 'edad' });
+    await expect(serviceWith(client).resolveUrl(track.url, 'user-2')).rejects.toMatchObject({ category: 'edad' });
+  });
+
+  it('dice que es la playlist lo que no se puede abrir', async () => {
+    const { client, getPlaylist } = urlClient();
+    getPlaylist.mockRejectedValueOnce(new YtdlError('NOT_FOUND', 'no existe'));
+
+    await expect(
+      serviceWith(client).resolveUrl('https://www.youtube.com/playlist?list=PLabcdefghijklmnop', 'user-2'),
+    ).rejects.toMatchObject({ category: 'definitivo', message: expect.stringContaining('playlist') });
   });
 });
 

@@ -34,13 +34,6 @@ export function isValidUrl(url: string): boolean {
 }
 
 /**
- * Valida si es una URL de YouTube/YT Music
- */
-export function isYouTubeUrl(url: string): boolean {
-  return YT_URL_REGEX.test(url);
-}
-
-/**
  * Valida si es una URL de Spotify
  */
 export function isSpotifyUrl(url: string): boolean {
