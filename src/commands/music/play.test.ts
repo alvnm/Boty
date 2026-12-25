@@ -221,7 +221,7 @@ describe('orden de los pasos', () => {
 
     const playing = play('cancion', { confirm: () => ack.promise });
     await flush(); // la petición ya espera la confirmación
-    await musicPlayer.stop('guild-1');
+    await musicPlayer.close('guild-1', 'stop');
     ack.resolve();
     await playing;
 

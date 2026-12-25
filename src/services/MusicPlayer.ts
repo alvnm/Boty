@@ -28,12 +28,23 @@ export type AddResult =
   | { status: 'added'; track: QueueTrack; position: number; added: number; total: number }
   | { status: 'full' | 'not-found' | 'cancelled' };
 
+/** Por qué se cierra una sesión */
+export type CloseReason = 'stop' | 'idle' | 'empty-channel' | 'kicked' | 'connection-lost' | 'shutdown';
+
+/** Aviso al canal de texto según el motivo; sin entrada, se cierra en silencio */
+const CLOSE_NOTICES: Partial<Record<CloseReason, string>> = {
+  'connection-lost': '❌ Perdí la conexión de voz y no pude recuperarla. He salido y vaciado la cola; '
+    + 'usa `/play` para volver a empezar.',
+};
+
 /** Con cuánto tiempo de sobra se abre el audio de la siguiente canción */
 const PREPARE_LEAD_MS = 30_000;
 /** Espera antes del único reintento de un fallo temporal */
 const RETRY_DELAY_MS = 2_000;
 /** Canciones fallidas seguidas con las que se detiene la reproducción */
 const MAX_FAILURES = 3;
+
+type Notice = { content?: string; embeds?: object[] };
 
 /** Un intento de sonar; su identidad permite ignorar avisos y cargas atrasados */
 interface Playback {
@@ -45,7 +56,7 @@ interface Playback {
   retryTimer?: ReturnType<typeof setTimeout>;
 }
 
-/** Lo que dura desde el primer /play hasta /stop: al borrarla, todo lo pendiente queda obsoleto */
+/** Lo que dura desde el primer /play hasta el cierre: al borrarla, todo lo pendiente queda obsoleto */
 interface Session {
   guild?: Guild;
   playback?: Playback;
@@ -175,7 +186,11 @@ export class MusicPlayer {
     return true;
   }
 
-  async stop(guildId: string): Promise<void> {
+  /**
+   * Único camino de cierre de una sesión: corta el audio, desconecta, cancela los
+   * temporizadores y olvida cola, volumen y bucle. Cerrar lo ya cerrado no hace nada.
+   */
+  async close(guildId: string, reason: CloseReason): Promise<void> {
     const session = this.sessions.get(guildId);
     this.sessions.delete(guildId);
     if (session) {
@@ -183,16 +198,25 @@ export class MusicPlayer {
       this.halt(guildId, session);
     }
 
-    const state = this.queueManager.getState(guildId);
-    state.queue.reset();
-    state.setPlaybackState('idle');
+    // Se lee antes de borrar el estado, que es donde está el canal de texto
+    const textChannelId = this.queueManager.hasState(guildId)
+      ? this.queueManager.getState(guildId).textChannelId
+      : undefined;
+    this.queueManager.deleteState(guildId);
 
     await this.voiceManager.disconnect(guildId);
+
+    const content = CLOSE_NOTICES[reason];
+    if (content) await this.send(guildId, textChannelId, { content });
   }
 
-  async destroyAll(): Promise<void> {
+  async closeAll(reason: CloseReason): Promise<void> {
     for (const guildId of this.queueManager.getAllStates().keys()) {
-      await this.stop(guildId);
+      try {
+        await this.close(guildId, reason);
+      } catch (error) {
+        console.error(`[MusicPlayer] Error cerrando la sesión de guild ${guildId}:`, error);
+      }
     }
   }
 
@@ -474,8 +498,11 @@ export class MusicPlayer {
   // ===== AVISOS =====
 
   /** Envía un mensaje al canal de texto del servidor, si se conoce */
-  private async notify(guildId: string, message: { content?: string; embeds?: object[] }): Promise<void> {
-    const { textChannelId } = this.queueManager.getState(guildId);
+  private async notify(guildId: string, message: Notice): Promise<void> {
+    await this.send(guildId, this.queueManager.getState(guildId).textChannelId, message);
+  }
+
+  private async send(guildId: string, textChannelId: string | undefined, message: Notice): Promise<void> {
     if (!textChannelId) return;
 
     try {

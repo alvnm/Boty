@@ -4,9 +4,7 @@ import {
   Client,
   GatewayIntentBits,
   Partials,
-  VoiceState,
   TextChannel,
-  Events,
 } from 'discord.js';
 import { loadConfig, getConfig } from '@/config/index.js';
 import { QueueManager } from '@/services/QueueManager.js';
@@ -15,7 +13,7 @@ import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { YTMusicService } from '@/services/YTMusicService.js';
 import { readyEvent } from '@/events/ready.js';
 import { interactionCreateEvent } from '@/events/interactionCreate.js';
-import { injectVoiceStateDeps } from '@/events/voiceStateUpdate.js';
+import { voiceStateUpdateEvent, injectVoiceStateDeps } from '@/events/voiceStateUpdate.js';
 import { errorEvent, warnEvent, debugEvent } from '@/events/error.js';
 
 // ===== CARGA DE CONFIGURACIÓN =====
@@ -45,14 +43,15 @@ const queueManager = new QueueManager({
   defaultLoopMode: 'off',
   idleTimeoutMs: config.VOICE_IDLE_TIMEOUT,
   onIdleDisconnect: async (guildId) => {
-    await musicPlayer.stop(guildId);
-    queueManager.deleteState(guildId);
+    await musicPlayer.close(guildId, 'idle');
     console.log(`[Idle] Desconectado por inactividad: ${guildId}`);
   },
 });
 
-const voiceManager = new VoiceConnectionManager(queueManager);
-const musicPlayer = new MusicPlayer({
+const voiceManager: VoiceConnectionManager = new VoiceConnectionManager(queueManager, {
+  onLost: (guildId) => musicPlayer.close(guildId, 'connection-lost'),
+});
+const musicPlayer: MusicPlayer = new MusicPlayer({
   queueManager,
   voiceManager,
   musicService,
@@ -102,52 +101,8 @@ if (config.LOG_LEVEL === 'debug') {
   client.on(debugEvent.name, (...args) => debugEvent.execute(client, ...args));
 }
 
-// Evento voiceStateUpdate requiere manejo especial
-client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceState) => {
-  const guildId = newState.guild.id;
-
-  if (!queueManager.hasState(guildId)) return;
-
-  const state = queueManager.getState(guildId);
-  const botId = client.user?.id;
-
-  // 1. Bot desconectado o movido
-  if (newState.member?.id === botId) {
-    // Sin reproductor, la salida la hizo el propio bot (/stop o conexión fallida)
-    if (!newState.channelId && oldState.channelId && voiceManager.getPlayer(guildId)) {
-      console.log(`[VoiceStateUpdate] Bot desconectado de guild ${guildId}`);
-      state.updateVoiceState({ connected: false, channelId: undefined });
-      state.setPlaybackState('idle');
-      await musicPlayer.stop(guildId);
-    } else if (newState.channelId && newState.channelId !== oldState.channelId) {
-      console.log(`[VoiceStateUpdate] Bot movido a ${newState.channelId} en guild ${guildId}`);
-      state.updateVoiceState({ channelId: newState.channelId });
-    }
-    return;
-  }
-
-  // 2. Usuario humano salió del canal del bot
-  const botChannelId = state.voiceState.channelId;
-  if (botChannelId && oldState.channelId === botChannelId && newState.channelId !== botChannelId) {
-    const channel = client.channels.cache.get(botChannelId);
-    if (channel?.isVoiceBased()) {
-      const humans = channel.members.filter(m => !m.user.bot);
-      if (humans.size === 0) {
-        console.log(`[VoiceStateUpdate] Canal vacío en guild ${guildId}, desconectando...`);
-        await musicPlayer.stop(guildId);
-        queueManager.deleteState(guildId);
-      }
-    }
-  }
-});
-
-// Inyectar dependencias al handler de voiceStateUpdate (para access a client)
-injectVoiceStateDeps({
-  queueManager,
-  voiceManager,
-  musicPlayer,
-  discordClient: client,
-});
+injectVoiceStateDeps({ queueManager, voiceManager, musicPlayer });
+client.on(voiceStateUpdateEvent.name, (...args) => voiceStateUpdateEvent.execute(client, ...args));
 
 // ===== MANEJO DE ERRORES GLOBALES =====
 process.on('unhandledRejection', (reason) => {
@@ -165,9 +120,7 @@ process.on('SIGTERM', shutdown);
 async function shutdown(): Promise<void> {
   console.log('\n[Shutdown] Cerrando bot...');
 
-  await musicPlayer.destroyAll();
-  await voiceManager.disconnectAll();
-  await queueManager.destroyAll();
+  await musicPlayer.closeAll('shutdown');
 
   client.destroy();
 

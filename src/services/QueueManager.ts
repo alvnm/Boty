@@ -98,18 +98,4 @@ export class QueueManager {
     console.log(`[QueueManager] Timeout de inactividad para guild ${guildId}`);
     await this.options.onIdleDisconnect(guildId);
   }
-
-  // ===== LIMPIEZA GLOBAL =====
-
-  async destroyAll(): Promise<void> {
-    for (const [guildId, state] of this.states) {
-      state.destroy();
-      try {
-        await this.options.onIdleDisconnect(guildId);
-      } catch (error) {
-        console.error(`[QueueManager] Error desconectando guild ${guildId}:`, error);
-      }
-    }
-    this.states.clear();
-  }
 }

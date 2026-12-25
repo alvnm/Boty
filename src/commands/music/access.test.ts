@@ -66,7 +66,7 @@ function setup() {
     add: vi.spyOn(musicPlayer, 'add'),
     play: vi.spyOn(musicPlayer, 'play'),
     skip: vi.spyOn(musicPlayer, 'skip'),
-    stop: vi.spyOn(musicPlayer, 'stop'),
+    close: vi.spyOn(musicPlayer, 'close'),
     pause: vi.spyOn(musicPlayer, 'pause'),
     resume: vi.spyOn(musicPlayer, 'resume'),
     clear: vi.spyOn(musicPlayer, 'clear'),
@@ -133,7 +133,7 @@ type Reply = { content?: string; flags?: number; embeds?: { toJSON(): { title?: 
 /** Los comandos que actúan rechazan a quien está en otro canal sin cambiar nada */
 const ACTING: { name: string; command: CommandModule; options?: Parameters<ReturnType<typeof setup>['run']>[2]; spy: string }[] = [
   { name: '/skip', command: skipCommand, spy: 'skip' },
-  { name: '/stop', command: stopCommand, spy: 'stop' },
+  { name: '/stop', command: stopCommand, spy: 'close' },
   { name: '/pause', command: pauseCommand, spy: 'pause' },
   { name: '/resume', command: resumeCommand, spy: 'resume' },
   { name: '/clear', command: clearCommand, spy: 'clear' },

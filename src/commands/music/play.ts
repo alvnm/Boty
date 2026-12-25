@@ -122,7 +122,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
       const reasons = {
         'not-found': '❌ No se encontraron resultados.',
         full: '❌ La cola está llena.',
-        cancelled: '⏹️ Se usó `/stop` mientras se buscaba; no se ha añadido.',
+        cancelled: '⏹️ La sesión se cerró (por ejemplo con `/stop`) mientras se buscaba; no se ha añadido.',
       };
       await interaction.editReply({ content: reasons[result.status] });
       return;

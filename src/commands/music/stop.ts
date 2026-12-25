@@ -25,7 +25,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const state = deps.queueManager.getState(guildId);
 
-  if (!state.voiceState.connected && state.queue.isEmpty && !deps.musicPlayer.isBusy(guildId)) {
+  if (!state.voiceState.connected && !state.connecting && state.queue.isEmpty && !deps.musicPlayer.isBusy(guildId)) {
     await interaction.reply({
       content: '❌ No hay nada reproduciéndose ni en cola.',
       flags: MessageFlags.Ephemeral,
@@ -33,7 +33,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     return;
   }
 
-  await deps.musicPlayer.stop(guildId);
+  await deps.musicPlayer.close(guildId, 'stop');
 
   const embed = new EmbedBuilder()
     .setColor(0xED4245)

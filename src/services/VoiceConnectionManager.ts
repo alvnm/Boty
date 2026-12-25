@@ -4,6 +4,7 @@ import {
   createAudioPlayer,
   AudioPlayerStatus,
   VoiceConnectionStatus,
+  VoiceConnectionDisconnectReason,
   entersState,
   VoiceConnection,
   AudioPlayer,
@@ -12,19 +13,27 @@ import {
 import { Guild } from 'discord.js';
 import { QueueManager } from './QueueManager.js';
 import { watchCloseCodes } from './voiceCloseCode.js';
+import type { PlaybackState } from '@/types';
 
 export interface VoiceConnectionOptions {
   connectTimeout?: number;
-  maxReconnectAttempts?: number;
-  reconnectDelay?: number;
+  /** Margen para que un corte se recupere antes de dar la conexión por perdida */
+  reconnectTimeout?: number;
+  /** Cada cuánto se pide volver a entrar si la librería no lo hace sola */
+  rejoinDelay?: number;
+  /** La conexión no se recuperó: hay que cerrar la sesión */
+  onLost?: (guildId: string) => Promise<void>;
 }
 
 /**
- * Maneja conexiones de voz, reconexión automática y ciclo de vida del AudioPlayer
+ * Maneja conexiones de voz, recuperación ante cortes y ciclo de vida del AudioPlayer
  */
 export class VoiceConnectionManager {
   private connections = new Map<string, VoiceConnection>();
   private players = new Map<string, AudioPlayer>();
+  /** Esperas en curso a que una conexión esté lista; abortarlas cancela sus temporizadores */
+  private connectWaits = new Map<string, AbortController>();
+  private recoveries = new Map<string, AbortController>();
   private readonly queueManager: QueueManager;
   private readonly options: Required<VoiceConnectionOptions>;
 
@@ -32,8 +41,9 @@ export class VoiceConnectionManager {
     this.queueManager = queueManager;
     this.options = {
       connectTimeout: options.connectTimeout ?? 15_000,
-      maxReconnectAttempts: options.maxReconnectAttempts ?? 3,
-      reconnectDelay: options.reconnectDelay ?? 5_000,
+      reconnectTimeout: options.reconnectTimeout ?? 20_000,
+      rejoinDelay: options.rejoinDelay ?? 5_000,
+      onLost: options.onLost ?? ((guildId) => this.disconnect(guildId)),
     };
   }
 
@@ -70,8 +80,12 @@ export class VoiceConnectionManager {
       console.log(`[VoiceConnectionManager] ${message} (guild ${guildId})`);
     });
 
+    const wait = new AbortController();
+    const deadline = setTimeout(() => wait.abort(), this.options.connectTimeout);
+    this.connectWaits.set(guildId, wait);
+
     try {
-      await entersState(connection, VoiceConnectionStatus.Ready, this.options.connectTimeout);
+      await entersState(connection, VoiceConnectionStatus.Ready, wait.signal);
     } catch (error) {
       const code = lastCloseCode() ?? 'ninguno';
       const status = connection.state.status;
@@ -81,6 +95,9 @@ export class VoiceConnectionManager {
       throw new Error(
         `No se pudo conectar al canal de voz (código de cierre: ${code}): ${error instanceof Error ? error.message : 'Desconocido'}`,
       );
+    } finally {
+      clearTimeout(deadline);
+      if (this.connectWaits.get(guildId) === wait) this.connectWaits.delete(guildId);
     }
 
     if (this.connections.get(guildId) !== connection) {
@@ -95,7 +112,6 @@ export class VoiceConnectionManager {
     const state = this.queueManager.getState(guildId);
     state.updateVoiceState({
       connected: true,
-      channelId,
       selfDeaf: true,
       selfMute: false,
     });
@@ -106,20 +122,26 @@ export class VoiceConnectionManager {
     return player;
   }
 
+  /** Sale del canal y cancela las esperas pendientes. Llamarlo dos veces no hace nada más. */
   async disconnect(guildId: string): Promise<void> {
     const connection = this.connections.get(guildId);
     const player = this.players.get(guildId);
+    // Se olvidan antes de cortar, para que sus últimos avisos ya no se atiendan
+    this.connections.delete(guildId);
+    this.players.delete(guildId);
 
-    if (player) {
-      player.stop(true);
-      this.players.delete(guildId);
+    this.connectWaits.get(guildId)?.abort();
+    this.connectWaits.delete(guildId);
+    const recovery = this.recoveries.get(guildId);
+    if (recovery) {
+      this.recoveries.delete(guildId);
+      recovery.abort();
+      if (this.queueManager.hasState(guildId)) this.queueManager.getState(guildId).setConnecting(false);
     }
 
-    if (connection) {
-      // Destruir dos veces lanza un error
-      if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
-      this.connections.delete(guildId);
-    }
+    player?.stop(true);
+    // Destruir dos veces lanza un error
+    if (connection && connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
 
     if (this.queueManager.hasState(guildId)) {
       const state = this.queueManager.getState(guildId);
@@ -150,12 +172,23 @@ export class VoiceConnectionManager {
   }
 
   private setupConnectionListeners(guildId: string, connection: VoiceConnection, player: AudioPlayer): void {
-    connection.on(VoiceConnectionStatus.Disconnected, async (_oldState, newState) => {
-      const code = 'closeCode' in newState ? newState.closeCode : 'ninguno';
-      console.log(
-        `[VoiceConnectionManager] Desconectado guild ${guildId}: motivo ${newState.reason}, código de cierre ${code}`,
-      );
-      await this.attemptReconnect(guildId);
+    connection.on('stateChange', (oldState, newState) => {
+      // Una conexión ya cerrada o sustituida no dice nada de la sesión actual
+      if (this.connections.get(guildId) !== connection) return;
+
+      if (newState.status === VoiceConnectionStatus.Disconnected) {
+        const code = 'closeCode' in newState ? newState.closeCode : 'ninguno';
+        console.log(
+          `[VoiceConnectionManager] Desconectado guild ${guildId}: motivo ${newState.reason}, código de cierre ${code}`,
+        );
+      }
+
+      if (newState.status === VoiceConnectionStatus.Destroyed) {
+        // Destruida sin pasar por `disconnect`: no hay nada que recuperar
+        this.lose(guildId);
+      } else if (oldState.status === VoiceConnectionStatus.Ready && newState.status !== VoiceConnectionStatus.Ready) {
+        void this.recover(guildId, connection);
+      }
     });
 
     connection.on('error', (error) => {
@@ -166,43 +199,65 @@ export class VoiceConnectionManager {
       console.error(`[VoiceConnectionManager] Error del player guild ${guildId}:`, error);
     });
 
-    player.on(AudioPlayerStatus.Idle, () => {
-      const state = this.queueManager.getState(guildId);
-      state.setPlaybackState('idle');
-    });
-
-    player.on(AudioPlayerStatus.Playing, () => {
-      const state = this.queueManager.getState(guildId);
-      state.setPlaybackState('playing');
-    });
-
-    player.on(AudioPlayerStatus.Paused, () => {
-      const state = this.queueManager.getState(guildId);
-      state.setPlaybackState('paused');
-    });
-
-    player.on(AudioPlayerStatus.Buffering, () => {
-      const state = this.queueManager.getState(guildId);
-      state.setPlaybackState('buffering');
-    });
+    const report = (playback: PlaybackState) => () => {
+      if (this.players.get(guildId) !== player) return;
+      this.queueManager.getState(guildId).setPlaybackState(playback);
+    };
+    player.on(AudioPlayerStatus.Idle, report('idle'));
+    player.on(AudioPlayerStatus.Playing, report('playing'));
+    player.on(AudioPlayerStatus.Paused, report('paused'));
+    player.on(AudioPlayerStatus.Buffering, report('buffering'));
   }
 
-  private async attemptReconnect(guildId: string): Promise<void> {
+  /**
+   * Espera a que un corte se arregle solo; si no, da la conexión por perdida.
+   * Mientras tanto el canal sigue contando como el del bot (`connecting`).
+   */
+  private async recover(guildId: string, connection: VoiceConnection): Promise<void> {
+    if (this.recoveries.has(guildId)) return;
+    const recovery = new AbortController();
+    this.recoveries.set(guildId, recovery);
+
     const state = this.queueManager.getState(guildId);
-    const channelId = state.voiceState.channelId;
+    state.updateVoiceState({ connected: false });
+    state.setConnecting(true);
+    console.log(`[VoiceConnectionManager] Corte en guild ${guildId}, esperando a que se recupere`);
 
-    if (!channelId) {
-      console.log(`[VoiceConnectionManager] Sin canal para reconectar guild ${guildId}`);
-      return;
+    const deadline = setTimeout(() => recovery.abort(), this.options.reconnectTimeout);
+    const rejoin = setInterval(() => {
+      const { state: current } = connection;
+      // Tras un 4014 (WebSocketClose) no se vuelve a entrar: puede haber sido una expulsión
+      if (current.status === VoiceConnectionStatus.Disconnected
+        && current.reason !== VoiceConnectionDisconnectReason.WebSocketClose) {
+        connection.rejoin();
+      }
+    }, this.options.rejoinDelay);
+
+    let recovered = false;
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, recovery.signal);
+      recovered = true;
+    } catch {
+      // Venció el margen, o `disconnect` canceló la espera
+    } finally {
+      clearTimeout(deadline);
+      clearInterval(rejoin);
     }
 
-    state.updateVoiceState({ connected: false });
-    console.log(`[VoiceConnectionManager] Reconexión pendiente para guild ${guildId}, canal ${channelId}`);
+    // Cancelada por `disconnect`: ya no hay sesión que atender
+    if (this.recoveries.get(guildId) !== recovery) return;
+    this.recoveries.delete(guildId);
+    state.setConnecting(false);
+
+    if (!recovered) return this.lose(guildId);
+    state.updateVoiceState({ connected: true });
+    console.log(`[VoiceConnectionManager] Conexión recuperada en guild ${guildId}`);
   }
 
-  async disconnectAll(): Promise<void> {
-    for (const guildId of this.connections.keys()) {
-      await this.disconnect(guildId);
-    }
+  private lose(guildId: string): void {
+    console.warn(`[VoiceConnectionManager] Conexión perdida en guild ${guildId}`);
+    this.options.onLost(guildId).catch((error) => {
+      console.error(`[VoiceConnectionManager] Error cerrando la sesión de guild ${guildId}:`, error);
+    });
   }
 }

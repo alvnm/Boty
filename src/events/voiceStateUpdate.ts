@@ -1,48 +1,43 @@
-// ===== EVENTO VOICE STATE UPDATE =====
+// ===== EVENTO VOICE STATE UPDATE (ÚNICO MANEJADOR DE CAMBIOS DE VOZ) =====
 import { VoiceState, Client } from 'discord.js';
 import type { EventModule } from '@/types/event.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 
-// Inyectados desde index.ts
-let queueManager!: QueueManager;
-let voiceManager!: VoiceConnectionManager;
-let musicPlayer!: MusicPlayer;
-let client!: Client;
-
-export function injectVoiceStateDeps(deps: {
+interface VoiceStateDeps {
   queueManager: QueueManager;
   voiceManager: VoiceConnectionManager;
   musicPlayer: MusicPlayer;
-  discordClient: Client;
-}): void {
-  queueManager = deps.queueManager;
-  voiceManager = deps.voiceManager;
-  musicPlayer = deps.musicPlayer;
-  client = deps.discordClient;
+}
+
+let deps!: VoiceStateDeps;
+
+export function injectVoiceStateDeps(d: VoiceStateDeps): void {
+  deps = d;
 }
 
 const voiceStateUpdateEvent: EventModule = {
   name: 'voiceStateUpdate',
-  execute: async (_client: Client, ...args: unknown[]) => {
+  execute: async (client: Client, ...args: unknown[]) => {
     const oldState = args[0] as VoiceState;
     const newState = args[1] as VoiceState;
+    const { queueManager, voiceManager, musicPlayer } = deps;
 
     const guildId = newState.guild.id;
 
     if (!queueManager.hasState(guildId)) return;
 
     const state = queueManager.getState(guildId);
-    const botId = client.user?.id;
 
-    // 1. Bot desconectado o movido
-    if (newState.member?.id === botId) {
+    // 1. Bot expulsado o movido (`id` está aunque el miembro no esté en caché)
+    if (newState.id === client.user?.id) {
       if (!newState.channelId && oldState.channelId) {
+        // Sin reproductor, el aviso es de una salida propia (/stop o conexión fallida),
+        // que puede llegar cuando ya se está abriendo la siguiente
+        if (!voiceManager.getPlayer(guildId)) return;
         console.log(`[VoiceStateUpdate] Bot desconectado de guild ${guildId}`);
-        state.updateVoiceState({ connected: false, channelId: undefined });
-        state.setPlaybackState('idle');
-        await musicPlayer.stop(guildId);
+        await musicPlayer.close(guildId, 'kicked');
       } else if (newState.channelId && newState.channelId !== oldState.channelId) {
         console.log(`[VoiceStateUpdate] Bot movido a ${newState.channelId} en guild ${guildId}`);
         state.updateVoiceState({ channelId: newState.channelId });
@@ -50,18 +45,15 @@ const voiceStateUpdateEvent: EventModule = {
       return;
     }
 
-    // 2. Usuario humano salió del canal del bot
+    // 2. Alguien salió del canal del bot. Sin conexión, el canal guardado no cuenta
     const botChannelId = state.voiceState.channelId;
-    if (botChannelId && oldState.channelId === botChannelId && newState.channelId !== botChannelId) {
-      const channel = client.channels.cache.get(botChannelId);
-      if (channel?.isVoiceBased()) {
-        const humans = channel.members.filter(m => !m.user.bot);
-        if (humans.size === 0) {
-          console.log(`[VoiceStateUpdate] Canal vacío en guild ${guildId}, desconectando...`);
-          await musicPlayer.stop(guildId);
-          queueManager.deleteState(guildId);
-        }
-      }
+    if (!voiceManager.getConnection(guildId) || !botChannelId) return;
+    if (oldState.channelId !== botChannelId || newState.channelId === botChannelId) return;
+
+    const channel = client.channels.cache.get(botChannelId);
+    if (channel?.isVoiceBased() && channel.members.filter((m) => !m.user.bot).size === 0) {
+      console.log(`[VoiceStateUpdate] Canal vacío en guild ${guildId}, desconectando...`);
+      await musicPlayer.close(guildId, 'empty-channel');
     }
   },
 };

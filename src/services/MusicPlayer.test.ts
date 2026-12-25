@@ -284,7 +284,7 @@ describe('parar o saltar durante una carga', () => {
     await add(['a']);
     const loading = musicPlayer.play(GUILD);
 
-    await musicPlayer.stop(GUILD.id);
+    await musicPlayer.close(GUILD.id, 'stop');
     opened[0].result.resolve({ stream: opened[0].stream, format: 'webm-opus' });
     await loading;
 
@@ -300,7 +300,7 @@ describe('parar o saltar durante una carga', () => {
     await add(['a']);
     const loading = musicPlayer.play(GUILD);
 
-    await musicPlayer.stop(GUILD.id);
+    await musicPlayer.close(GUILD.id, 'stop');
     connection.pending.resolve();
     await loading;
 
@@ -331,7 +331,7 @@ describe('parar o saltar durante una carga', () => {
     const adding = musicPlayer.add(GUILD, () => search.promise);
     expect(musicPlayer.isBusy(GUILD.id)).toBe(true);
 
-    await musicPlayer.stop(GUILD.id);
+    await musicPlayer.close(GUILD.id, 'stop');
     search.resolve([track('a')]);
 
     await expect(adding).resolves.toMatchObject({ status: 'cancelled' });
@@ -454,7 +454,7 @@ describe('preparación de la siguiente', () => {
     ['/skip <posición>', ({ musicPlayer }) => musicPlayer.skip(GUILD.id, 2), ['a', 'b', 'c']],
     ['next', ({ add }) => add(['n'], true), ['a', 'b', 'n']],
     ['/clear', ({ musicPlayer }) => musicPlayer.clear(GUILD.id), ['a', 'b']],
-    ['/stop', ({ musicPlayer }) => musicPlayer.stop(GUILD.id), ['a', 'b']],
+    ['/stop', ({ musicPlayer }) => musicPlayer.close(GUILD.id, 'stop'), ['a', 'b']],
     ['bucle', ({ musicPlayer }) => musicPlayer.setLoopMode(GUILD.id, 'track'), ['a', 'b', 'a']],
   ])('%s descarta el audio preparado', async (_case, change, expected) => {
     const context = setup();
@@ -612,7 +612,7 @@ describe('durante la espera del reintento', () => {
   it.each<[string, (context: ReturnType<typeof setup>) => unknown, string[]]>([
     ['/skip', ({ musicPlayer }) => musicPlayer.skip(GUILD.id), ['b']],
     ['/skip <posición>', ({ musicPlayer }) => musicPlayer.skip(GUILD.id, 2), ['c']],
-    ['/stop', ({ musicPlayer }) => musicPlayer.stop(GUILD.id), []],
+    ['/stop', ({ musicPlayer }) => musicPlayer.close(GUILD.id, 'stop'), []],
   ])('%s actúa en el acto y el reintento no llega a ocurrir', async (_case, change, expected) => {
     const context = await waiting('b', 'c');
 
@@ -876,5 +876,101 @@ describe('lo que no cuenta como fallo de canción', () => {
 
     expect(context.player.played).toEqual(['a', 'b']);
     expect(context.messages.every((m) => !m.content)).toBe(true);
+  });
+});
+
+describe('cierre de sesión', () => {
+  it.each(['stop', 'idle', 'empty-channel', 'kicked', 'connection-lost', 'shutdown'] as const)(
+    'con motivo «%s» corta el audio, desconecta y olvida cola, volumen y bucle',
+    async (reason) => {
+      const { musicPlayer, start, player, voiceManager, queueManager } = setup({ loop: 'queue' });
+      await start('a', 'b');
+      musicPlayer.setVolume(GUILD.id, 0.9);
+
+      await musicPlayer.close(GUILD.id, reason);
+
+      expect(player.state.status).toBe('idle');
+      expect(voiceManager.disconnect).toHaveBeenCalledWith(GUILD.id);
+      const queue = queueManager.getQueue(GUILD.id);
+      expect(queue.current).toBeNull();
+      expect(queue.length).toBe(0);
+      expect(queue.loopMode).toBe('off');
+      expect(queue.volume).toBe(0.5);
+    },
+  );
+
+  it('no deja temporizadores vivos: ni reintento, ni preparación, ni inactividad', async () => {
+    const context = setup();
+    await context.start('a', 'b');
+    context.queueManager.getState(GUILD.id).updateVoiceState({ connected: true });
+    context.player.fail(new Error('aborted')); // queda esperando el reintento
+
+    await context.musicPlayer.close(GUILD.id, 'stop');
+
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(context.player.played).toEqual(['a']);
+  });
+
+  it('destruye el audio ya preparado de la siguiente', async () => {
+    const context = setup();
+    await context.start('a', 'b');
+    await context.listen(70_000);
+
+    await context.musicPlayer.close(GUILD.id, 'stop');
+    await flush();
+
+    expect(context.stream('b').destroyed).toBe(true);
+  });
+
+  it('avisa solo si se perdió la conexión, y una sola vez aunque se cierre dos veces', async () => {
+    const context = setup();
+    await context.start('a');
+    await flush();
+    context.messages.length = 0;
+
+    await Promise.all([
+      context.musicPlayer.close(GUILD.id, 'connection-lost'),
+      context.musicPlayer.close(GUILD.id, 'connection-lost'),
+    ]);
+
+    expect(context.messages).toHaveLength(1);
+    expect(context.messages[0].content).toContain('conexión de voz');
+  });
+
+  it('cerrar con otro motivo no dice nada en el canal', async () => {
+    const context = setup();
+    await context.start('a');
+    await flush();
+    context.messages.length = 0;
+
+    await context.musicPlayer.close(GUILD.id, 'kicked');
+
+    expect(context.messages).toEqual([]);
+  });
+
+  it('cerrar mientras conecta a voz no empieza nada', async () => {
+    const context = setup();
+    context.connection.manual = true;
+    await context.add(['a']);
+    const playing = context.musicPlayer.play(GUILD);
+
+    await context.musicPlayer.close(GUILD.id, 'stop');
+    context.connection.pending.resolve();
+    await playing;
+
+    expect(context.player.played).toEqual([]);
+    expect(context.voiceManager.getPlayer()).toBeUndefined();
+  });
+
+  it('cerrarlas todas cierra cada servidor con estado', async () => {
+    const context = setup();
+    await context.start('a');
+    context.queueManager.getState('guild-2').setTextChannelId('texto-2');
+
+    await context.musicPlayer.closeAll('shutdown');
+
+    expect(context.queueManager.getAllStates().size).toBe(0);
+    expect(context.voiceManager.disconnect).toHaveBeenCalledWith('guild-2');
   });
 });
