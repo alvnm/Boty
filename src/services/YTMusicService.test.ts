@@ -1,5 +1,5 @@
 // ===== PRUEBAS: SERVICIO DE MÚSICA =====
-import { describe, it, expect, vi, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterAll, afterEach, beforeEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -359,5 +359,119 @@ describe('cookies', () => {
     await expect(new YTMusicService({ cookies: HEADER, fetch }).search('x', 'user-1')).resolves.toEqual([]);
 
     expect(searches.some((headers) => !headers.has('Authorization'))).toBe(true);
+  });
+});
+
+describe('sugerencias', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** Cliente cuyas búsquedas quedan pendientes hasta que el test las resuelve o rechaza */
+  function pendingClient() {
+    const calls: { query: string; type: string; resolve(v: unknown[]): void; reject(e: unknown): void }[] = [];
+    const search = vi.fn((query: string, options: { type: string }) => new Promise<unknown[]>((resolve, reject) => {
+      calls.push({ query, type: options.type, resolve, reject });
+    }));
+    return { client: { search } as unknown as YoutubeClient, search, calls };
+  }
+
+  /** Deja que se ejecuten las continuaciones pendientes */
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+
+  it('devuelve las sugerencias a nombre de quien las pide', async () => {
+    const { client } = searchClient({ song: [video('aaaaaaaaaaa', 'Estudio')] });
+
+    const tracks = await serviceWith(client).suggest('cancion', 'user-1', 1);
+
+    expect(tracks).toMatchObject([{ title: 'Estudio', requestedBy: 'user-1', url: 'https://music.youtube.com/watch?v=aaaaaaaaaaa' }]);
+  });
+
+  it('responde vacío si la búsqueda tarda más de 2 segundos, y luego la deja en caché', async () => {
+    const { client, search, calls } = pendingClient();
+    const service = serviceWith(client);
+
+    const late = service.suggest('cancion', 'user-1', 1);
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(late).resolves.toEqual([]);
+
+    calls[0].resolve([video('aaaaaaaaaaa', 'Tardía')]);
+    await flush();
+    await expect(service.suggest('cancion', 'user-2', 1)).resolves.toMatchObject([{ title: 'Tardía', requestedBy: 'user-2' }]);
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
+  it('no deja el temporizador de 2 segundos activo si la búsqueda termina antes', async () => {
+    const { client } = searchClient({ song: [video('aaaaaaaaaaa', 'Rápida')] });
+
+    await serviceWith(client).suggest('cancion', 'user-1', 1);
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('responde vacío si la búsqueda falla, y un fallo no se guarda en caché', async () => {
+    const search = vi.fn()
+      .mockRejectedValueOnce(new Error('fetch failed'))
+      .mockRejectedValueOnce(new Error('fetch failed'))
+      .mockResolvedValue([video('aaaaaaaaaaa', 'Recuperada')]);
+    const service = new YTMusicService({ createClient: () => ({ search }) as unknown as YoutubeClient });
+
+    await expect(service.suggest('cancion', 'user-1', 1)).resolves.toEqual([]);
+    await expect(service.suggest('cancion', 'user-1', 1)).resolves.toMatchObject([{ title: 'Recuperada' }]);
+    expect(search).toHaveBeenCalledTimes(3);
+  });
+
+  it('un fallo tardío no deja rechazos sin capturar ni vuelve a responder', async () => {
+    const { client, calls } = pendingClient();
+    const late = serviceWith(client).suggest('cancion', 'user-1', 1);
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(late).resolves.toEqual([]);
+
+    calls[0].reject(new Error('tarde'));
+    await flush();
+
+    // Llega sin resultados: nada se responde ni se lanza después del límite
+    await expect(late).resolves.toEqual([]);
+  });
+
+  it('caduca la caché a los 60 segundos', async () => {
+    const { client, search } = searchClient({ song: [video('aaaaaaaaaaa', 'Estudio')] });
+    const service = serviceWith(client);
+
+    await service.suggest('cancion', 'user-1', 1);
+    await vi.advanceTimersByTimeAsync(59_000);
+    await service.suggest('cancion', 'user-1', 1);
+    expect(search).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_001);
+    await service.suggest('cancion', 'user-1', 1);
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('acota el tamaño de la caché y expulsa primero la entrada más antigua', async () => {
+    const { client, search } = searchClient({ song: [video('aaaaaaaaaaa', 'Estudio')] });
+    const service = serviceWith(client);
+
+    for (let i = 0; i < 60; i++) await service.suggest(`consulta ${i}`, 'user-1', 1);
+    expect(search).toHaveBeenCalledTimes(60);
+
+    await service.suggest('consulta 59', 'user-1', 1);
+    expect(search).toHaveBeenCalledTimes(60);
+
+    await service.suggest('consulta 0', 'user-1', 1);
+    expect(search).toHaveBeenCalledTimes(61);
+  });
+
+  it('no comparte el solicitante entre usuarios que buscan lo mismo', async () => {
+    const { client } = searchClient({ song: [video('aaaaaaaaaaa', 'Estudio')] });
+    const service = serviceWith(client);
+
+    const first = await service.suggest('cancion', 'user-1', 1);
+    const second = await service.suggest('cancion', 'user-2', 1);
+
+    expect(first[0].requestedBy).toBe('user-1');
+    expect(second[0].requestedBy).toBe('user-2');
   });
 });

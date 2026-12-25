@@ -36,29 +36,44 @@ const data = new SlashCommandBuilder()
       .setRequired(false)
   );
 
+/** Con o sin `https://`, para no buscar como texto un enlace pegado */
+const URL_QUERY = /^(https?:\/\/|((www|m|music)\.)?(youtube\.com|youtu\.be)\/)/i;
+
+/** Sugerencias por consulta; Discord admite hasta 25 */
+const SUGGESTION_LIMIT = 5;
+
 async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
   const focused = interaction.options.getFocused(true);
-  if (focused.name !== 'query') return;
+  const query = focused.name === 'query' ? focused.value.trim() : '';
 
-  const query = focused.value.trim();
-  if (query.length < 2) return;
+  // Una sola respuesta por interacción: el resultado se decide antes y se envía al final
+  const choices = query.length < 2 || URL_QUERY.test(query)
+    ? []
+    : await suggestChoices(query, interaction.user.id);
 
   try {
-    const tracks = await deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 5);
-
-    const choices = tracks.slice(0, 25).map(track => ({
-      name: truncate(`${track.title} - ${track.author}`, 100),
-      value: track.url,
-    }));
-
     await interaction.respond(choices);
-  } catch {
-    await interaction.respond([]);
+  } catch (error) {
+    // Discord no admite una segunda respuesta ni reintentarla; con la interacción caducada no hay nada que hacer
+    console.warn('[Command/play] No se pudo enviar las sugerencias:', error);
   }
 }
 
-/** Con o sin `https://`, para no buscar como texto un enlace pegado */
-const URL_QUERY = /^(https?:\/\/|((www|m|music)\.)?(youtube\.com|youtu\.be)\/)/i;
+/** Opciones válidas para Discord: nombre y valor de 1 a 100 caracteres */
+async function suggestChoices(query: string, userId: string): Promise<{ name: string; value: string }[]> {
+  try {
+    const tracks = await deps.musicService.suggest(sanitizeSearchQuery(query), userId, SUGGESTION_LIMIT);
+    return tracks
+      .slice(0, 25)
+      .map((track) => ({
+        name: truncate(`${track.title} - ${track.author}`, 100),
+        value: track.url,
+      }))
+      .filter(({ name, value }) => name.length >= 1 && value.length >= 1 && value.length <= 100);
+  } catch {
+    return [];
+  }
+}
 
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const query = interaction.options.getString('query', true).trim();

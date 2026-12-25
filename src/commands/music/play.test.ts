@@ -3,7 +3,9 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { AudioResource } from '@discordjs/voice';
+import type { AutocompleteInteraction } from 'discord.js';
 import { playCommand, injectPlayDeps } from '@/commands/music/play.js';
+import { YTMusicService, type YoutubeClient } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { MusicError, type AudioFormatKind, type IMusicService } from '@/services/YTMusicService.js';
@@ -29,6 +31,7 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
     initialize: vi.fn(async () => {}),
     search: vi.fn(async () => { steps.push('buscar'); return songs(3); }),
     resolveUrl: vi.fn(async () => { steps.push('resolver'); return songs(1); }),
+    suggest: vi.fn(async () => songs(3)),
     openAudio: vi.fn(async () => { steps.push('abrir'); return { stream: new PassThrough(), format }; }),
   } satisfies IMusicService;
 
@@ -334,5 +337,146 @@ describe('fallos', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(messages.at(-1).content).toContain('fallo temporal');
+  });
+});
+
+describe('autocompletado', () => {
+  /** Interacción de autocompletado con el texto dado y un `respond` que el test controla */
+  function autocompletion(value: string, respond = vi.fn<(choices: unknown) => Promise<void>>(async () => {})) {
+    const interaction = {
+      options: { getFocused: () => ({ name: 'query', value }) },
+      user: { id: 'user-1' },
+      respond,
+    } as unknown as AutocompleteInteraction;
+    return { interaction, respond };
+  }
+
+  /** Deja que se ejecuten las continuaciones pendientes */
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+
+  function injectSuggestions(musicService: IMusicService) {
+    // El autocompletado solo usa el servicio de música
+    injectPlayDeps({ musicService, queueManager: undefined!, musicPlayer: undefined! });
+  }
+
+  it('con menos de 2 caracteres responde vacío sin buscar', async () => {
+    const suggest = vi.fn(async () => songs(3));
+    injectSuggestions({ suggest } as unknown as IMusicService);
+    const { interaction, respond } = autocompletion('  a ');
+
+    await playCommand.autocomplete!(interaction);
+
+    expect(respond).toHaveBeenCalledExactlyOnceWith([]);
+    expect(suggest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://music.youtube.com/watch?v=aaaaaaaaaa0',
+    'youtu.be/aaaaaaaaaa0',
+    'www.youtube.com/watch?v=aaaaaaaaaa0',
+  ])('con la URL %s responde vacío sin buscar', async (url) => {
+    const suggest = vi.fn(async () => songs(3));
+    injectSuggestions({ suggest } as unknown as IMusicService);
+    const { interaction, respond } = autocompletion(url);
+
+    await playCommand.autocomplete!(interaction);
+
+    expect(respond).toHaveBeenCalledExactlyOnceWith([]);
+    expect(suggest).not.toHaveBeenCalled();
+  });
+
+  it('responde con nombre y URL, y como mucho 25 sugerencias', async () => {
+    const suggest = vi.fn(async () => songs(30));
+    injectSuggestions({ suggest } as unknown as IMusicService);
+    const { interaction, respond } = autocompletion('  cancion  ');
+
+    await playCommand.autocomplete!(interaction);
+
+    expect(suggest).toHaveBeenCalledWith('cancion', 'user-1', 5);
+    const choices = respond.mock.calls[0][0] as { name: string; value: string }[];
+    expect(choices).toHaveLength(25);
+    expect(choices[0]).toEqual({ name: 'Canción 1 - Artista', value: 'https://music.youtube.com/watch?v=aaaaaaaaaa0' });
+  });
+
+  it('recorta el nombre a 100 caracteres y omite las sugerencias con una URL de más de 100', async () => {
+    const longTitle = createTrack({
+      title: 'T'.repeat(150), author: 'Artista', duration: 100, source: 'youtube_music',
+      url: 'https://music.youtube.com/watch?v=corta', requestedBy: 'user-1', requestedAt: 0,
+    });
+    const longUrl = createTrack({
+      title: 'Larga', author: 'Artista', duration: 100, source: 'youtube',
+      url: `https://www.youtube.com/watch?v=${'a'.repeat(100)}`, requestedBy: 'user-1', requestedAt: 0,
+    });
+    injectSuggestions({ suggest: vi.fn(async () => [longTitle, longUrl]) } as unknown as IMusicService);
+    const { interaction, respond } = autocompletion('texto');
+
+    await playCommand.autocomplete!(interaction);
+
+    const choices = respond.mock.calls[0][0] as { name: string; value: string }[];
+    expect(choices).toHaveLength(1);
+    expect(choices[0].name).toHaveLength(100);
+    expect(choices[0].name.endsWith('…')).toBe(true);
+    expect(choices[0].value).toBe('https://music.youtube.com/watch?v=corta');
+  });
+
+  it('si la búsqueda falla responde una sola vez y vacío', async () => {
+    injectSuggestions({ suggest: vi.fn(async () => { throw new Error('fallo'); }) } as unknown as IMusicService);
+    const { interaction, respond } = autocompletion('cancion');
+
+    await playCommand.autocomplete!(interaction);
+
+    expect(respond).toHaveBeenCalledExactlyOnceWith([]);
+  });
+
+  it('si responder falla no reintenta ni deja escapar el error', async () => {
+    injectSuggestions({ suggest: vi.fn(async () => songs(2)) } as unknown as IMusicService);
+    const respond = vi.fn<(choices: unknown) => Promise<void>>(async () => { throw new Error('Unknown interaction'); });
+    const { interaction } = autocompletion('cancion', respond);
+
+    await expect(playCommand.autocomplete!(interaction)).resolves.toBeUndefined();
+
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  describe('con una búsqueda real que llega tarde', () => {
+    /** Cliente de YouTube cuyas búsquedas el test resuelve o rechaza cuando quiera */
+    function pendingService() {
+      const calls: { resolve(v: unknown[]): void; reject(e: unknown): void }[] = [];
+      const search = vi.fn(() => new Promise<unknown[]>((resolve, reject) => { calls.push({ resolve, reject }); }));
+      const service = new YTMusicService({ createClient: () => ({ search }) as unknown as YoutubeClient });
+      return { service, calls };
+    }
+
+    function lateVideo() {
+      return { id: 'aaaaaaaaaaa', title: 'Tardía', author: { name: 'Artista' }, lengthSeconds: 100, thumbnails: [], isLive: false };
+    }
+
+    it('responde vacío a los 2 segundos y, si luego llega el resultado, no vuelve a responder', async () => {
+      const { service, calls } = pendingService();
+      injectSuggestions(service);
+      const { interaction, respond } = autocompletion('cancion');
+
+      const answer = playCommand.autocomplete!(interaction);
+      await vi.advanceTimersByTimeAsync(2000);
+      await answer;
+      calls[0].resolve([lateVideo()]);
+      await flush();
+
+      expect(respond).toHaveBeenCalledExactlyOnceWith([]);
+    });
+
+    it('si luego llega un fallo, tampoco vuelve a responder ni deja un rechazo sin capturar', async () => {
+      const { service, calls } = pendingService();
+      injectSuggestions(service);
+      const { interaction, respond } = autocompletion('cancion');
+
+      const answer = playCommand.autocomplete!(interaction);
+      await vi.advanceTimersByTimeAsync(2000);
+      await answer;
+      calls[0].reject(new Error('tarde'));
+      await flush();
+
+      expect(respond).toHaveBeenCalledExactlyOnceWith([]);
+    });
   });
 });

@@ -71,6 +71,13 @@ export function toMusicError(error: unknown): MusicError {
   return new MusicError(category ?? 'temporal', { cause: error });
 }
 
+/** Tiempo máximo de una sugerencia; si la búsqueda tarda más, se responde vacío */
+const SUGGEST_TIMEOUT_MS = 2_000;
+/** Cuánto vive una búsqueda de sugerencias en la caché */
+const SUGGEST_CACHE_TTL_MS = 60_000;
+/** Máximo de búsquedas guardadas; al llenarse se expulsa la más antigua */
+const SUGGEST_CACHE_MAX_ENTRIES = 50;
+
 const UNSUPPORTED_URL =
   'URL no admitida: solo videos y playlists de YouTube y YouTube Music.';
 const UNAVAILABLE_PLAYLIST = 'No se pudo abrir la playlist (privada, borrada o inexistente).';
@@ -86,13 +93,22 @@ export interface MusicServiceOptions {
 export interface IMusicService {
   initialize(): Promise<void>;
   search(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
+  /** Como `search`, pero nunca rechaza y responde en unos 2 segundos (vacío si no llega a tiempo o falla) */
+  suggest(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
   /** Un video, o todas las canciones si es la página de una playlist */
   resolveUrl(url: string, requestedBy: string): Promise<QueueTrack[]>;
   openAudio(track: QueueTrack): Promise<TrackAudio>;
 }
 
+interface CachedSuggestions {
+  expiresAt: number;
+  /** Sin solicitante: cada consulta le pone el suyo al servirlas */
+  tracks: QueueTrack[];
+}
+
 export class YTMusicService implements IMusicService {
   private client?: YoutubeClient;
+  private readonly suggestionCache = new Map<string, CachedSuggestions>();
 
   constructor(private readonly options: MusicServiceOptions = {}) {}
 
@@ -116,6 +132,50 @@ export class YTMusicService implements IMusicService {
     } catch (error) {
       throw toMusicError(error);
     }
+  }
+
+  /**
+   * Sugerencias para el autocompletado. Si la búsqueda no termina a tiempo, responde vacío,
+   * pero sigue en segundo plano y, si acaba bien, deja su resultado en la caché.
+   */
+  async suggest(query: string, requestedBy: string, limit = 5): Promise<QueueTrack[]> {
+    const key = `${limit}:${query.trim().toLowerCase()}`;
+    const cached = this.suggestionCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return withRequester(cached.tracks, requestedBy);
+    this.suggestionCache.delete(key);
+
+    const pending = this.search(query, '', limit).then((tracks) => {
+      this.rememberSuggestions(key, tracks);
+      return tracks;
+    });
+    // Un fallo que llegue ya fuera de plazo no debe quedar sin capturar
+    pending.catch(() => {});
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limitReached = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), SUGGEST_TIMEOUT_MS);
+    });
+    try {
+      const tracks = await Promise.race([pending, limitReached]);
+      return tracks ? withRequester(tracks, requestedBy) : [];
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private rememberSuggestions(key: string, tracks: QueueTrack[]): void {
+    const now = Date.now();
+    for (const [storedKey, entry] of this.suggestionCache) {
+      if (entry.expiresAt <= now) this.suggestionCache.delete(storedKey);
+    }
+    if (!this.suggestionCache.has(key) && this.suggestionCache.size >= SUGGEST_CACHE_MAX_ENTRIES) {
+      const oldest = this.suggestionCache.keys().next().value;
+      if (oldest !== undefined) this.suggestionCache.delete(oldest);
+    }
+    this.suggestionCache.delete(key);
+    this.suggestionCache.set(key, { expiresAt: now + SUGGEST_CACHE_TTL_MS, tracks });
   }
 
   /** Metadatos a partir de una URL; un video con `list=` es solo ese video */
@@ -185,6 +245,11 @@ export class YTMusicService implements IMusicService {
       return anonymous();
     }
   }
+}
+
+/** Copias de las pistas con quien las pide; así la caché nunca guarda un solicitante */
+function withRequester(tracks: QueueTrack[], requestedBy: string): QueueTrack[] {
+  return tracks.map((track) => ({ ...track, requestedBy }));
 }
 
 /** Qué pide una URL; `undefined` si no es un video ni la página de una playlist */
