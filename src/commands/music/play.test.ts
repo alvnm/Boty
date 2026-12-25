@@ -157,9 +157,13 @@ describe('fallos', () => {
     expect(voiceManager.connect).not.toHaveBeenCalled();
   });
 
-  it('avisa si el audio se corta mientras suena', async () => {
-    const { play, player, messages } = setup();
+  it('si el audio se corta dos veces mientras suena, reintenta y después avisa', async () => {
+    const { play, player, messages, steps } = setup();
     await play('cancion');
+
+    player.emit('error', new Error('aborted'));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(steps.filter((step) => step === 'reproducir')).toHaveLength(2);
 
     player.emit('error', new Error('aborted'));
     await vi.advanceTimersByTimeAsync(0);

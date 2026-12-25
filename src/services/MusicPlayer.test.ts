@@ -9,6 +9,7 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { MusicError, type IMusicService, type TrackAudio } from '@/services/YTMusicService.js';
 import type { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { createTrack } from '@/structures/Track.js';
+import { resumeCommand, injectResumeDeps } from '@/commands/music/resume.js';
 import type { LoopMode, QueueTrack } from '@/types';
 
 const GUILD = { id: 'guild-1' } as Guild;
@@ -136,7 +137,7 @@ function setup({ loop = 'off' as LoopMode } = {}) {
 
   return {
     musicPlayer, queue, player, voiceManager, connection, openAudio, opened, manual, messages,
-    add, start, stream, openedTitles, listen,
+    add, start, stream, openedTitles, listen, queueManager,
   };
 }
 
@@ -190,15 +191,25 @@ describe('avance automático', () => {
     expect(player.played).toEqual(['a', 'a']);
   });
 
-  it('un fallo a mitad de canción lo avisa y pasa a la siguiente', async () => {
-    const { start, player, messages } = setup({ loop: 'track' });
+  it('un fallo a mitad de canción la repite una vez desde el principio y luego pasa a la siguiente', async () => {
+    const { start, player, openAudio, messages, listen } = setup({ loop: 'track' });
     await start('a', 'b');
+    await listen(40_000);
+    const contents = () => messages.map((m) => m.content).join();
+
+    player.fail(new Error('aborted'));
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(player.played).toEqual(['a', 'a']);
+    expect(player.resource!.playbackDuration).toBe(0);
+    expect(openAudio).toHaveBeenCalledTimes(2);
+    expect(contents()).not.toContain('No se pudo');
 
     player.fail(new Error('aborted'));
     await flush();
 
-    expect(player.played).toEqual(['a', 'b']);
-    expect(messages.map((m) => m.content).join()).toContain('**a**');
+    expect(player.played).toEqual(['a', 'a', 'b']);
+    expect(contents()).toContain('**a**');
   });
 
   it('si el audio no abre, lo avisa y pasa a la siguiente', async () => {
@@ -547,5 +558,321 @@ describe('volumen y tiempos', () => {
     for (const step of ['buscar', 'conectar a voz', 'abrir el audio', 'empezar a sonar']) {
       expect(log).toMatch(new RegExp(`\\[Tiempos\\] ${step}: \\d+ ms`));
     }
+  });
+});
+
+describe('reintento ante un fallo temporal', () => {
+  it('si el audio no abre, reintenta una vez a los 2 segundos sin avisar de fallo', async () => {
+    const { add, musicPlayer, openAudio, player, messages, openedTitles } = setup();
+    openAudio.mockRejectedValueOnce(new MusicError('temporal'));
+    await add(['a', 'b']);
+
+    await musicPlayer.play(GUILD);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(openAudio).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(player.played).toEqual(['a']);
+    expect(openedTitles()).toEqual(['a']);
+    expect(openAudio).toHaveBeenCalledTimes(2);
+    expect(messages.every((m) => !m.content)).toBe(true);
+  });
+});
+
+describe('fallos que no se reintentan', () => {
+  it.each(['definitivo', 'edad', 'bloqueo', 'cookies'] as const)(
+    'un fallo de categoría %s salta en el acto y dice qué canción y por qué',
+    async (category) => {
+      const { add, musicPlayer, openAudio, player, messages } = setup();
+      openAudio.mockRejectedValueOnce(new MusicError(category));
+      await add(['a', 'b']);
+
+      await musicPlayer.play(GUILD);
+      await flush();
+
+      expect(player.played).toEqual(['b']);
+      const notice = messages.find((m) => m.content).content;
+      expect(notice).toContain('**a**');
+      expect(notice).toContain(new MusicError(category).message);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(openAudio).toHaveBeenCalledTimes(2);
+    },
+  );
+});
+
+describe('durante la espera del reintento', () => {
+  /** `a` acaba de fallar al abrirse y espera su reintento */
+  async function waiting(...titles: string[]) {
+    const context = setup();
+    context.openAudio.mockRejectedValueOnce(new MusicError('temporal'));
+    await context.start('a', ...titles);
+    return context;
+  }
+
+  it.each<[string, (context: ReturnType<typeof setup>) => unknown, string[]]>([
+    ['/skip', ({ musicPlayer }) => musicPlayer.skip(GUILD.id), ['b']],
+    ['/skip <posición>', ({ musicPlayer }) => musicPlayer.skip(GUILD.id, 2), ['c']],
+    ['/stop', ({ musicPlayer }) => musicPlayer.stop(GUILD.id), []],
+  ])('%s actúa en el acto y el reintento no llega a ocurrir', async (_case, change, expected) => {
+    const context = await waiting('b', 'c');
+
+    await change(context);
+    await flush();
+    expect(context.player.played).toEqual(expected);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(context.player.played).toEqual(expected);
+    // Solo el intento fallido y, si la hay, la canción a la que se saltó
+    expect(context.openAudio).toHaveBeenCalledTimes(1 + expected.length);
+  });
+
+  it('/play solo añade a la cola, sin iniciar otra carga', async () => {
+    const context = await waiting();
+
+    await context.start('b');
+    expect(context.openAudio).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(context.player.played).toEqual(['a']);
+    expect(context.queue.upcoming.map((t) => t.title)).toEqual(['b']);
+  });
+
+  it('/resume no adelanta ni duplica el reintento', async () => {
+    const context = await waiting();
+
+    context.musicPlayer.resume(GUILD.id);
+    await flush();
+    expect(context.openAudio).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(context.openAudio).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('tres fallos seguidos', () => {
+  /** Las canciones de estos títulos no abren, con un fallo definitivo */
+  function broken(context: ReturnType<typeof setup>, ...titles: string[]) {
+    for (const title of titles) context.manual.add(title);
+    const original = context.openAudio.getMockImplementation()!;
+    context.openAudio.mockImplementation((requested: QueueTrack) => {
+      const result = original(requested);
+      if (context.manual.has(requested.title)) context.opened.at(-1)!.result.reject(new MusicError('definitivo'));
+      return result;
+    });
+  }
+
+  it('se detiene, conserva las pendientes, sigue conectado y lo comunica', async () => {
+    const context = setup();
+    broken(context, 'a', 'b', 'c');
+
+    await context.start('a', 'b', 'c', 'd', 'e');
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(context.openedTitles()).toEqual(['a', 'b', 'c']);
+    expect(context.player.played).toEqual([]);
+    expect(context.queue.current?.title).toBe('d');
+    expect(context.queue.upcoming.map((t) => t.title)).toEqual(['e']);
+    expect(context.voiceManager.disconnect).not.toHaveBeenCalled();
+    const last = context.messages.at(-1).content;
+    expect(last).toContain('**c**');
+    expect(last).toContain(new MusicError('definitivo').message);
+    expect(last).toContain('/resume');
+  });
+
+  it('/resume continúa con las pendientes y reinicia el contador', async () => {
+    const context = setup();
+    broken(context, 'a', 'b', 'c', 'd', 'e', 'f');
+    await context.start('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(context.openedTitles()).toEqual(['a', 'b', 'c']);
+
+    expect(context.musicPlayer.resume(GUILD.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    // Aguanta otros tres fallos antes de volver a parar
+    expect(context.openedTitles()).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(context.queue.current?.title).toBe('g');
+
+    context.musicPlayer.resume(GUILD.id);
+    await flush();
+    expect(context.player.played).toEqual(['g']);
+  });
+});
+
+describe('cuenta de fallos seguidos', () => {
+  /** El siguiente audio que se abra falla sin reintento */
+  const breakNext = ({ openAudio }: ReturnType<typeof setup>) =>
+    openAudio.mockRejectedValueOnce(new MusicError('definitivo'));
+
+  /** Falla la actual a mitad y también su reintento */
+  async function failTwice({ player }: ReturnType<typeof setup>) {
+    player.fail(new Error('aborted'));
+    await vi.advanceTimersByTimeAsync(2_000);
+    player.fail(new Error('aborted'));
+    await flush();
+  }
+
+  it('los reintentos no suman: se detiene a la tercera canción fallida', async () => {
+    const context = setup();
+    await context.start('a', 'b', 'c', 'd');
+
+    await failTwice(context);
+    await failTwice(context);
+    expect(context.player.played).toEqual(['a', 'a', 'b', 'b', 'c']);
+    await failTwice(context);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(context.player.played).toEqual(['a', 'a', 'b', 'b', 'c', 'c']);
+    expect(context.queue.current?.title).toBe('d');
+    expect(context.messages.at(-1).content).toContain('/resume');
+  });
+
+  it('una canción que empieza y termina sin error reinicia la cuenta', async () => {
+    const context = setup();
+    await context.start('a', 'b', 'c', 'd', 'e', 'f');
+    await failTwice(context);
+    await failTwice(context);
+
+    context.player.end(); // c termina bien
+    await flush();
+    await failTwice(context);
+    await failTwice(context);
+
+    expect(context.player.played.at(-1)).toBe('f');
+    expect(context.player.state.status).toBe('playing');
+  });
+
+  it('empezar a sonar no basta para reiniciarla', async () => {
+    const context = setup();
+    await context.start('a', 'b', 'c', 'd');
+
+    // Las tres llegan a sonar, pero fallan a mitad
+    for (let i = 0; i < 3; i++) await failTwice(context);
+
+    expect(context.player.state.status).toBe('idle');
+  });
+
+  it('saltar una canción que sonaba sin error reinicia la cuenta', async () => {
+    const context = setup();
+    await context.start('a', 'b', 'c', 'd', 'e', 'f');
+    await failTwice(context);
+    await failTwice(context);
+
+    await context.listen(10_000);
+    context.musicPlayer.skip(GUILD.id);
+    await flush();
+    await failTwice(context);
+
+    expect(context.player.played.at(-1)).toBe('e');
+    expect(context.player.state.status).toBe('playing');
+  });
+
+  it('si ya no queda nada, la cola simplemente termina', async () => {
+    const context = setup();
+    breakNext(context);
+    breakNext(context);
+    breakNext(context);
+
+    await context.start('a', 'b', 'c');
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(context.queue.current).toBeNull();
+    expect(context.messages.at(-1).content).toContain('**c**');
+    expect(context.messages.at(-1).content).not.toContain('/resume');
+  });
+});
+
+describe('después de la parada por fallos', () => {
+  async function stopped() {
+    const context = setup();
+    for (let i = 0; i < 3; i++) context.openAudio.mockRejectedValueOnce(new MusicError('definitivo'));
+    await context.start('a', 'b', 'c', 'd', 'e');
+    await vi.advanceTimersByTimeAsync(10_000);
+    return context;
+  }
+
+  /** Ejecuta /resume y devuelve la respuesta */
+  async function runResume({ queueManager, musicPlayer }: ReturnType<typeof setup>) {
+    injectResumeDeps({ queueManager, musicPlayer });
+    let reply: any;
+    await resumeCommand.execute({
+      guildId: GUILD.id,
+      reply: async (value: unknown) => { reply = value; },
+    } as any);
+    return reply;
+  }
+
+  it('el comando /resume arranca la canción que quedaba y lo confirma', async () => {
+    const context = await stopped();
+
+    const reply = await runResume(context);
+    await flush();
+
+    expect(context.player.played).toEqual(['d']);
+    expect(reply.embeds[0].toJSON().description).toContain('d');
+    expect((await runResume(context)).content).toContain('ya está en curso');
+  });
+
+  it('/play añade al final y arranca las pendientes en orden', async () => {
+    const context = await stopped();
+
+    await context.start('n');
+
+    expect(context.player.played).toEqual(['d']);
+    expect(context.queue.upcoming.map((t) => t.title)).toEqual(['e', 'n']);
+  });
+
+  it('/play no reinicia la cuenta: si la siguiente falla, vuelve a parar', async () => {
+    const context = await stopped();
+    context.openAudio.mockRejectedValueOnce(new MusicError('definitivo'));
+
+    await context.start('n');
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(context.player.played).toEqual([]);
+    expect(context.queue.current?.title).toBe('e');
+  });
+
+  it('/skip descarta la que quedaba primera y empieza la siguiente', async () => {
+    const context = await stopped();
+
+    context.musicPlayer.skip(GUILD.id);
+    await flush();
+
+    expect(context.player.played).toEqual(['e']);
+  });
+});
+
+describe('lo que no cuenta como fallo de canción', () => {
+  it('los fallos al conectar a voz se explican, no gastan canciones ni suman', async () => {
+    const context = setup();
+    for (let i = 0; i < 3; i++) context.voiceManager.connect.mockRejectedValueOnce(new Error('sin permiso'));
+    await context.add(['a', 'b', 'c', 'd']);
+
+    for (let i = 0; i < 3; i++) await context.musicPlayer.play(GUILD);
+    expect(context.queue.current?.title).toBe('a');
+    expect(context.queue.length).toBe(3);
+    expect(context.messages.filter((m) => m.content?.includes('sin permiso'))).toHaveLength(3);
+
+    // Si hubieran sumado, el primer fallo de canción detendría la reproducción
+    context.openAudio.mockRejectedValueOnce(new MusicError('definitivo'));
+    await context.musicPlayer.play(GUILD);
+    await flush();
+    expect(context.player.played).toEqual(['b']);
+  });
+
+  it('un fallo al preparar la siguiente no gasta su reintento', async () => {
+    const context = setup();
+    await context.start('a', 'b');
+    context.openAudio
+      .mockRejectedValueOnce(new MusicError('temporal')) // preparación de b
+      .mockRejectedValueOnce(new MusicError('temporal')); // b en su turno
+
+    await context.listen(70_000);
+    context.player.end();
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(context.player.played).toEqual(['a', 'b']);
+    expect(context.messages.every((m) => !m.content)).toBe(true);
   });
 });

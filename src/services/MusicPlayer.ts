@@ -27,11 +27,19 @@ export type AddResult =
 
 /** Con cuánto tiempo de sobra se abre el audio de la siguiente canción */
 const PREPARE_LEAD_MS = 30_000;
+/** Espera antes del único reintento de un fallo temporal */
+const RETRY_DELAY_MS = 2_000;
+/** Canciones fallidas seguidas con las que se detiene la reproducción */
+const MAX_FAILURES = 3;
 
 /** Un intento de sonar; su identidad permite ignorar avisos y cargas atrasados */
 interface Playback {
   resource?: AudioResource;
   detach?: () => void;
+  /** Este intento ya es el reintento: si falla, la canción se salta */
+  isRetry?: boolean;
+  /** Mientras exista, el intento está esperando para empezar */
+  retryTimer?: ReturnType<typeof setTimeout>;
 }
 
 /** Lo que dura desde el primer /play hasta /stop: al borrarla, todo lo pendiente queda obsoleto */
@@ -42,6 +50,8 @@ interface Session {
   /** Cadena que mantiene las peticiones de añadir en su orden de llegada */
   adding: Promise<unknown>;
   pendingAdds: number;
+  /** Canciones fallidas seguidas */
+  failures: number;
   /** `audio` es `null` si la preparación falló */
   prepared?: { trackId: string; audio: Promise<TrackAudio | null> };
   prepareTimer?: ReturnType<typeof setTimeout>;
@@ -118,11 +128,14 @@ export class MusicPlayer {
   skip(guildId: string, position?: number): { current: QueueTrack | null } | null {
     const queue = this.queueManager.getQueue(guildId);
     if (!queue.current) return null;
+    const wasPlaying = (this.sessions.get(guildId)?.playback?.resource?.playbackDuration ?? 0) > 0;
 
     if (position === undefined) queue.advance('skip');
     else if (!queue.jumpTo(position)) return null;
 
     const session = this.session(guildId);
+    // Una canción que sonaba y se salta ha terminado sin error
+    if (wasPlaying) session.failures = 0;
     this.halt(guildId, session);
     this.loadInBackground(guildId, session);
     return { current: queue.current };
@@ -141,9 +154,20 @@ export class MusicPlayer {
     return true;
   }
 
+  /**
+   * Quita la pausa o, si no hay nada sonando ni cargando, empieza la actual
+   * (tras la parada por fallos). En ambos casos reinicia el contador de fallos.
+   */
   resume(guildId: string): boolean {
-    if (!this.voiceManager.getPlayer(guildId)?.unpause()) return false;
-    this.queueManager.getState(guildId).setPlaybackState('playing');
+    const session = this.sessions.get(guildId);
+    if (this.voiceManager.getPlayer(guildId)?.unpause()) {
+      this.queueManager.getState(guildId).setPlaybackState('playing');
+    } else if (session && !session.playback && this.queueManager.getQueue(guildId).current) {
+      this.loadInBackground(guildId, session);
+    } else {
+      return false;
+    }
+    if (session) session.failures = 0;
     return true;
   }
 
@@ -189,7 +213,7 @@ export class MusicPlayer {
 
   // ===== CARGA Y FIN DE UNA CANCIÓN =====
 
-  private async load(guildId: string, session: Session): Promise<void> {
+  private async load(guildId: string, session: Session, { isRetry = false } = {}): Promise<void> {
     const state = this.queueManager.getState(guildId);
     const track = state.queue.current;
     if (!track) {
@@ -198,7 +222,7 @@ export class MusicPlayer {
       return;
     }
 
-    const playback: Playback = {};
+    const playback: Playback = { isRetry };
     session.playback = playback;
     const since = Date.now();
 
@@ -262,6 +286,7 @@ export class MusicPlayer {
     const onIdle = () => {
       if (session.playback !== playback) return;
       this.release(session);
+      session.failures = 0;
       state.queue.advance('finished');
       this.loadInBackground(guildId, session);
     };
@@ -286,7 +311,10 @@ export class MusicPlayer {
     this.syncPreparation(guildId);
   }
 
-  /** Avisa de que la canción falló y pasa a la siguiente */
+  /**
+   * Un fallo temporal se reintenta una vez, desde el principio. En cualquier otro
+   * caso avisa de que la canción falló y pasa a la siguiente.
+   */
   private async fail(
     guildId: string,
     session: Session,
@@ -296,23 +324,46 @@ export class MusicPlayer {
   ): Promise<void> {
     if (session.playback !== playback) return;
     this.release(session);
-    this.queueManager.getQueue(guildId).advance('error');
 
     const musicError = toMusicError(error);
     console.error(`[MusicPlayer] Error (${musicError.category}) en pista guild ${guildId}:`, error);
+    if (musicError.category === 'temporal' && !playback.isRetry) {
+      this.retryLater(guildId, session);
+      return;
+    }
+    const queue = this.queueManager.getQueue(guildId);
+    queue.advance('error');
+    // Sin nada más que sonar no hay nada que detener: la cola simplemente termina
+    const giveUp = ++session.failures >= MAX_FAILURES && queue.current !== null;
     if (musicError.category === 'cookies') {
       console.warn('[MusicPlayer] Las cookies parecen caducadas: exporta unas nuevas');
     }
-    const notice = this.notify(guildId, {
-      content: `❌ No se pudo reproducir **${track.title}**: ${musicError.message}`,
-    });
+    let content = `❌ No se pudo reproducir **${track.title}**: ${musicError.message}`;
 
-    this.loadInBackground(guildId, session);
-    await notice;
+    if (giveUp) {
+      this.discardPrepared(session);
+      this.queueManager.getState(guildId).setPlaybackState('idle');
+      content += `\n⏹️ Han fallado ${MAX_FAILURES} canciones seguidas y me detengo. `
+        + `La cola se conserva (${queue.length + 1} canción(es)): usa \`/resume\` para continuar.`;
+    } else {
+      this.loadInBackground(guildId, session);
+    }
+
+    await this.notify(guildId, { content });
   }
 
-  private loadInBackground(guildId: string, session: Session): void {
-    this.load(guildId, session).catch((error) => {
+  /**
+   * La espera ocupa el sitio de la reproducción en curso: /play no inicia otra
+   * carga, y /skip y /stop la cancelan como a cualquier otra.
+   */
+  private retryLater(guildId: string, session: Session): void {
+    session.playback = {
+      retryTimer: setTimeout(() => this.loadInBackground(guildId, session, { isRetry: true }), RETRY_DELAY_MS),
+    };
+  }
+
+  private loadInBackground(guildId: string, session: Session, options?: { isRetry: boolean }): void {
+    this.load(guildId, session, options).catch((error) => {
       console.error(`[MusicPlayer] Error inesperado cargando en guild ${guildId}:`, error);
     });
   }
@@ -320,6 +371,7 @@ export class MusicPlayer {
   /** Deja de atender a la reproducción en curso, sin tocar el audio */
   private release(session: Session): void {
     clearTimeout(session.prepareTimer);
+    clearTimeout(session.playback?.retryTimer);
     session.playback?.detach?.();
     session.playback = undefined;
   }
@@ -333,7 +385,7 @@ export class MusicPlayer {
   private session(guildId: string): Session {
     let session = this.sessions.get(guildId);
     if (!session) {
-      session = { adding: Promise.resolve(), pendingAdds: 0 };
+      session = { adding: Promise.resolve(), pendingAdds: 0, failures: 0 };
       this.sessions.set(guildId, session);
     }
     return session;
