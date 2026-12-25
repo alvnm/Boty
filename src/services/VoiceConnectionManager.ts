@@ -50,6 +50,9 @@ export class VoiceConnectionManager {
       selfMute: false,
     });
 
+    // Se registra ya para que un `disconnect` (p. ej. /stop) pueda cortar la conexión en curso
+    this.connections.set(guildId, connection);
+
     const lastCloseCode = watchCloseCodes(connection, (message) => {
       console.log(`[VoiceConnectionManager] ${message} (guild ${guildId})`);
     });
@@ -61,15 +64,19 @@ export class VoiceConnectionManager {
       const status = connection.state.status;
       console.error(`[VoiceConnectionManager] No se pudo conectar en guild ${guildId}: estado ${status}, código de cierre ${code}`);
       if (status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+      if (this.connections.get(guildId) === connection) this.connections.delete(guildId);
       throw new Error(
         `No se pudo conectar al canal de voz (código de cierre: ${code}): ${error instanceof Error ? error.message : 'Desconocido'}`,
       );
     }
 
+    if (this.connections.get(guildId) !== connection) {
+      throw new Error('La conexión de voz se canceló');
+    }
+
     const player = createAudioPlayer();
     connection.subscribe(player);
 
-    this.connections.set(guildId, connection);
     this.players.set(guildId, player);
 
     const state = this.queueManager.getState(guildId);
@@ -96,7 +103,8 @@ export class VoiceConnectionManager {
     }
 
     if (connection) {
-      connection.destroy();
+      // Destruir dos veces lanza un error
+      if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       this.connections.delete(guildId);
     }
 

@@ -23,7 +23,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   const guildId = interaction.guildId!;
   const state = deps.queueManager.getState(guildId);
 
-  if (!state.voiceState.connected && state.queue.isEmpty) {
+  if (!state.voiceState.connected && state.queue.isEmpty && !deps.musicPlayer.isBusy(guildId)) {
     await interaction.reply({
       content: '❌ No hay nada reproduciéndose ni en cola.',
       ephemeral: true,

@@ -3,7 +3,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from '
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
-import { formatDuration } from '@/utils/format.js';
+import { formatTrackDuration } from '@/utils/format.js';
 
 interface SkipCommandDeps {
   queueManager: QueueManager;
@@ -32,7 +32,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   const position = interaction.options.getInteger('position');
   const state = deps.queueManager.getState(guildId);
 
-  if (!state.queue.isPlaying) {
+  const skipped = state.queue.current;
+
+  if (!skipped) {
     await interaction.reply({
       content: '❌ No hay nada reproduciéndose.',
       ephemeral: true,
@@ -40,52 +42,34 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     return;
   }
 
-  const currentTrack = state.queue.currentTrack;
+  const result = deps.musicPlayer.skip(guildId, position ?? undefined);
 
-  if (position && position > 1) {
-    const targetIndex = position - 1;
-    const jumped = state.queue.jumpTo(targetIndex);
-
-    if (jumped) {
-      await deps.musicPlayer.play(interaction.guild!);
-
-      const embed = new EmbedBuilder()
-        .setColor(0x1DB954)
-        .setTitle('⏭️ Saltado a posición')
-        .setDescription(`**[${jumped.title}](${jumped.url})**\n${jumped.author}`)
-        .addFields(
-          { name: '⏱️ Duración', value: formatDuration(jumped.duration * 1000), inline: true },
-          { name: '📋 Posición', value: `${position}`, inline: true }
-        )
-        .setThumbnail(jumped.thumbnail ?? null)
-        .setTimestamp();
-
-      await interaction.reply({ embeds: [embed] });
-    } else {
-      await interaction.reply({
-        content: `❌ Posición inválida. La cola tiene ${state.queue.length} canciones.`,
-        ephemeral: true,
-      });
-    }
+  if (!result) {
+    await interaction.reply({
+      content: `❌ Posición inválida. Hay ${state.queue.length} canción(es) pendientes.`,
+      ephemeral: true,
+    });
     return;
   }
 
-  const success = deps.musicPlayer.skip(guildId);
+  const jumped = position === null ? null : result.current;
+  const shown = jumped ?? skipped;
+  const embed = new EmbedBuilder()
+    .setColor(0x1DB954)
+    .setTitle(jumped ? '⏭️ Saltado a posición' : '⏭️ Canción saltada')
+    .setDescription(`**[${shown.title}](${shown.url})**\n${shown.author}`)
+    .setTimestamp();
 
-  if (success) {
-    const embed = new EmbedBuilder()
-      .setColor(0x1DB954)
-      .setTitle('⏭️ Canción saltada')
-      .setDescription(currentTrack ? `**[${currentTrack.title}](${currentTrack.url})**` : 'Canción actual')
-      .setTimestamp();
-
-    await interaction.reply({ embeds: [embed] });
-  } else {
-    await interaction.reply({
-      content: '❌ No se pudo saltar la canción.',
-      ephemeral: true,
-    });
+  if (jumped) {
+    embed
+      .addFields(
+        { name: '⏱️ Duración', value: formatTrackDuration(jumped), inline: true },
+        { name: '📋 Posición', value: `${position}`, inline: true }
+      )
+      .setThumbnail(jumped.thumbnail ?? null);
   }
+
+  await interaction.reply({ embeds: [embed] });
 }
 
 export const skipCommand: CommandModule = { data, execute };

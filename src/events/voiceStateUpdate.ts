@@ -42,7 +42,7 @@ const voiceStateUpdateEvent: EventModule = {
         console.log(`[VoiceStateUpdate] Bot desconectado de guild ${guildId}`);
         state.updateVoiceState({ connected: false, channelId: undefined });
         state.setPlaybackState('idle');
-        await musicPlayer.destroy(guildId);
+        await musicPlayer.stop(guildId);
       } else if (newState.channelId && newState.channelId !== oldState.channelId) {
         console.log(`[VoiceStateUpdate] Bot movido a ${newState.channelId} en guild ${guildId}`);
         state.updateVoiceState({ channelId: newState.channelId });

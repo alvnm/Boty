@@ -80,7 +80,7 @@ export class QueueManager {
 
     for (const state of this.states.values()) {
       totalQueued += state.queue.length;
-      if (state.queue.isPlaying) totalPlaying++;
+      if (state.queue.current) totalPlaying++;
       if (state.voiceState.connected) connected++;
     }
 

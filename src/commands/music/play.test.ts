@@ -53,10 +53,10 @@ function setup({ format = 'webm-opus' as AudioFormatKind } = {}) {
     queueManager,
     voiceManager: voiceManager as unknown as VoiceConnectionManager,
     musicService,
-  });
-  (musicPlayer as any).getChannel = async () => ({
-    isTextBased: () => true,
-    send: async (message: unknown) => { messages.push(message); },
+    getChannel: async () => ({
+      isTextBased: () => true,
+      send: async (message: unknown) => { messages.push(message); },
+    }) as any,
   });
 
   injectPlayDeps({ musicService, queueManager, musicPlayer });
@@ -104,8 +104,8 @@ describe('primer /play con la cola vacía', () => {
     expect(voiceManager.connect).toHaveBeenCalledWith({ id: 'guild-1' }, 'voz-1');
     expect(resources).toHaveLength(1);
     const queue = queueManager.getQueue('guild-1');
-    expect(queue.length).toBe(1);
-    expect(queue.currentTrack?.title).toBe('Canción 1');
+    expect(queue.length).toBe(0);
+    expect(queue.current?.title).toBe('Canción 1');
   });
 
   it('con una URL añade ese video', async () => {

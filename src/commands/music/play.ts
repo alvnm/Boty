@@ -6,7 +6,7 @@ import type { IMusicService } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { validateSearchOptions, sanitizeSearchQuery, isYouTubeUrl } from '@/utils/validators.js';
-import { formatDuration, truncate } from '@/utils/format.js';
+import { formatTrackDuration, truncate } from '@/utils/format.js';
 
 interface PlayCommandDeps {
   musicService: IMusicService;
@@ -100,54 +100,52 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
 
     state.setTextChannelId(interaction.channelId);
 
-    let track: QueueTrack | undefined;
+    let resolve: () => Promise<QueueTrack[]>;
 
     if (/^https?:\/\//i.test(query)) {
       if (!isYouTubeUrl(query)) {
         await interaction.editReply({ content: '❌ Solo se admiten URL de YouTube y YouTube Music.' });
         return;
       }
-      track = await deps.musicService.resolveTrack(query, interaction.user.id);
+      resolve = async () => [await deps.musicService.resolveTrack(query, interaction.user.id)];
     } else {
       const validation = validateSearchOptions({ query });
       if (!validation.valid) {
         await interaction.editReply({ content: `❌ ${validation.error}` });
         return;
       }
-      [track] = await deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 1);
+      resolve = () => deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 1);
     }
 
-    if (!track) {
-      await interaction.editReply({ content: '❌ No se encontraron resultados.' });
+    const result = await deps.musicPlayer.add(interaction.guild!, resolve, { next: playNext });
+
+    if (result.status !== 'added') {
+      const reasons = {
+        'not-found': '❌ No se encontraron resultados.',
+        full: '❌ La cola está llena.',
+        cancelled: '⏹️ Se usó `/stop` mientras se buscaba; no se ha añadido.',
+      };
+      await interaction.editReply({ content: reasons[result.status] });
       return;
     }
 
-    const added = playNext && state.queue.isPlaying
-      ? state.queue.insertNext(track)
-      : state.queue.addTracks(track);
-
-    if (added === 0) {
-      await interaction.editReply({ content: '❌ La cola está llena.' });
-      return;
-    }
-
+    const { track, position } = result;
     const embed = new EmbedBuilder()
       .setColor(0x1DB954)
       .setTitle(playNext ? '⏭️ Añadida como siguiente' : '✅ Añadida a la cola')
       .setDescription(`**[${track.title}](${track.url})**\n${track.author}`)
       .addFields(
-        { name: '⏱️ Duración', value: formatDuration(track.duration * 1000), inline: true },
-        { name: '📋 Posición', value: playNext ? 'Siguiente' : `${state.queue.length}`, inline: true },
+        { name: '⏱️ Duración', value: formatTrackDuration(track), inline: true },
+        { name: '📋 Posición', value: position === 0 ? 'Actual' : `${position}`, inline: true },
         { name: '👤 Pedida por', value: `<@${interaction.user.id}>`, inline: true }
       )
       .setThumbnail(track.thumbnail ?? null)
       .setTimestamp();
 
+    // Primero empieza la carga: la respuesta a Discord no debe retrasarla
+    const playing = deps.musicPlayer.play(interaction.guild!);
     await interaction.editReply({ embeds: [embed] });
-
-    if (!state.queue.isPlaying) {
-      await deps.musicPlayer.play(interaction.guild!);
-    }
+    await playing;
 
   } catch (error) {
     console.error('[Command/play] Error:', error);

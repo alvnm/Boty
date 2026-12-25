@@ -35,7 +35,7 @@ export class GuildState {
       onIdleTimeout: (guildId: string) => void;
     }
   ) {
-    this.queue = new Queue(guildId, {
+    this.queue = new Queue({
       maxSize: options.maxQueueSize,
       defaultSettings: {
         volume: options.defaultVolume,
@@ -71,7 +71,6 @@ export class GuildState {
 
   setTextChannelId(channelId: string | undefined): void {
     this.textChannelId = channelId;
-    this.queue.setTextChannelId(channelId);
   }
 
   /** Actualiza timestamp de última actividad y reinicia timer de idle */
@@ -113,7 +112,7 @@ export class GuildState {
 
   destroy(): void {
     this.cancelIdleTimer();
-    this.queue.clear(false);
+    this.queue.reset();
   }
 
   // ===== SNAPSHOT PARA DEBUG =====
@@ -125,7 +124,7 @@ export class GuildState {
       channelId: this.voiceState.channelId,
       playbackState: this.playbackState,
       queueLength: this.queue.length,
-      currentTrack: this.queue.currentTrack?.title ?? null,
+      currentTrack: this.queue.current?.title ?? null,
       volume: this.queue.volume,
       loopMode: this.queue.loopMode,
       lastActivity: this.lastActivity,

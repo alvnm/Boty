@@ -1,326 +1,429 @@
 // ===== REPRODUCTOR PRINCIPAL (ORQUESTADOR) =====
 import {
   createAudioResource,
-  AudioResource,
   StreamType,
-  AudioPlayer,
+  type AudioPlayer,
+  type AudioResource,
 } from '@discordjs/voice';
-import { Guild, TextChannel } from 'discord.js';
-import type { QueueTrack, PlayerEvent } from '@/types';
-import { QueueManager } from './QueueManager.js';
-import { VoiceConnectionManager } from './VoiceConnectionManager.js';
-import { toMusicError, YTMusicService, type IMusicService } from './YTMusicService.js';
-import { formatDuration } from '@/utils/format.js';
+import type { Guild, TextChannel } from 'discord.js';
+import type { LoopMode, QueueTrack } from '@/types';
+import type { Queue } from '@/structures/Queue.js';
+import type { QueueManager } from './QueueManager.js';
+import type { VoiceConnectionManager } from './VoiceConnectionManager.js';
+import { toMusicError, type IMusicService, type TrackAudio } from './YTMusicService.js';
+import { formatTrackDuration } from '@/utils/format.js';
 
 export interface MusicPlayerOptions {
   queueManager: QueueManager;
   voiceManager: VoiceConnectionManager;
-  musicService?: IMusicService;
-  defaultNotifyChannel?: (guildId: string) => string | undefined;
+  musicService: IMusicService;
+  getChannel: (channelId: string) => Promise<TextChannel | null>;
 }
 
-type TrackEndReason = 'finished' | 'error' | 'skip' | 'stop' | 'queueEnd';
+export type AddResult =
+  /** `position` es la de /queue: 0 es la actual y 1 la siguiente */
+  | { status: 'added'; track: QueueTrack; position: number }
+  | { status: 'full' | 'not-found' | 'cancelled' };
+
+/** Con cuánto tiempo de sobra se abre el audio de la siguiente canción */
+const PREPARE_LEAD_MS = 30_000;
+
+/** Un intento de sonar; su identidad permite ignorar avisos y cargas atrasados */
+interface Playback {
+  resource?: AudioResource;
+  detach?: () => void;
+}
+
+/** Lo que dura desde el primer /play hasta /stop: al borrarla, todo lo pendiente queda obsoleto */
+interface Session {
+  guild?: Guild;
+  playback?: Playback;
+  connecting?: Promise<AudioPlayer>;
+  /** Cadena que mantiene las peticiones de añadir en su orden de llegada */
+  adding: Promise<unknown>;
+  pendingAdds: number;
+  /** `audio` es `null` si la preparación falló */
+  prepared?: { trackId: string; audio: Promise<TrackAudio | null> };
+  prepareTimer?: ReturnType<typeof setTimeout>;
+}
 
 /**
- * Orquesta la reproducción: cola, conexión, streaming, eventos
- * Emite eventos para que la capa de comandos/UI reaccione
+ * Orquesta la reproducción: cola, conexión, audio y avisos.
+ *
+ * Los cambios de cola y de reproducción de un servidor son síncronos, así que no se
+ * intercalan. Lo lento (buscar, conectar, abrir audio) va fuera y, al terminar,
+ * comprueba que siga siendo vigente; así /skip y /stop nunca esperan a una carga.
  */
 export class MusicPlayer {
   private readonly queueManager: QueueManager;
   private readonly voiceManager: VoiceConnectionManager;
   private readonly musicService: IMusicService;
-  private readonly defaultNotifyChannel: (guildId: string) => string | undefined;
-
-  private onTrackStartCallbacks: ((event: PlayerEvent) => void)[] = [];
-  private onTrackEndCallbacks: ((event: PlayerEvent, reason: TrackEndReason) => void)[] = [];
-  private onQueueEndCallbacks: ((guildId: string) => void)[] = [];
-  private onErrorCallbacks: ((guildId: string, error: Error, track?: QueueTrack) => void)[] = [];
-  private onPlayerErrorCallbacks: ((guildId: string, error: Error) => void)[] = [];
-
-  private currentResources = new Map<string, AudioResource>();
-  private destroying = new Set<string>();
+  private readonly getChannel: MusicPlayerOptions['getChannel'];
+  private readonly sessions = new Map<string, Session>();
 
   constructor(options: MusicPlayerOptions) {
     this.queueManager = options.queueManager;
     this.voiceManager = options.voiceManager;
-    this.musicService = options.musicService ?? new YTMusicService();
-    this.defaultNotifyChannel = options.defaultNotifyChannel ?? (() => undefined);
+    this.musicService = options.musicService;
+    this.getChannel = options.getChannel;
   }
 
-  onTrackStart(cb: (event: PlayerEvent) => void): () => void {
-    this.onTrackStartCallbacks.push(cb);
-    return () => { this.onTrackStartCallbacks = this.onTrackStartCallbacks.filter(f => f !== cb); };
-  }
-
-  onTrackEnd(cb: (event: PlayerEvent, reason: TrackEndReason) => void): () => void {
-    this.onTrackEndCallbacks.push(cb);
-    return () => { this.onTrackEndCallbacks = this.onTrackEndCallbacks.filter(f => f !== cb); };
-  }
-
-  onQueueEnd(cb: (guildId: string) => void): () => void {
-    this.onQueueEndCallbacks.push(cb);
-    return () => { this.onQueueEndCallbacks = this.onQueueEndCallbacks.filter(f => f !== cb); };
-  }
-
-  onError(cb: (guildId: string, error: Error, track?: QueueTrack) => void): () => void {
-    this.onErrorCallbacks.push(cb);
-    return () => { this.onErrorCallbacks = this.onErrorCallbacks.filter(f => f !== cb); };
-  }
-
-  onPlayerError(cb: (guildId: string, error: Error) => void): () => void {
-    this.onPlayerErrorCallbacks.push(cb);
-    return () => { this.onPlayerErrorCallbacks = this.onPlayerErrorCallbacks.filter(f => f !== cb); };
-  }
-
-  private emitTrackStart(event: PlayerEvent): void {
-    this.onTrackStartCallbacks.forEach(cb => cb(event));
-  }
-
-  private emitTrackEnd(event: PlayerEvent, reason: TrackEndReason): void {
-    this.onTrackEndCallbacks.forEach(cb => cb(event, reason));
-  }
-
-  private emitQueueEnd(guildId: string): void {
-    this.onQueueEndCallbacks.forEach(cb => cb(guildId));
-  }
-
-  private emitError(guildId: string, error: Error, track?: QueueTrack): void {
-    this.onErrorCallbacks.forEach(cb => cb(guildId, error, track));
-  }
-
-  private emitPlayerError(guildId: string, error: Error): void {
-    this.onPlayerErrorCallbacks.forEach(cb => cb(guildId, error));
-  }
-
-  async play(guild: Guild, track?: QueueTrack): Promise<void> {
+  /**
+   * Resuelve una petición y añade su primera canción. Las búsquedas van en
+   * paralelo, pero entran en la cola en el orden en que se pidieron.
+   */
+  add(guild: Guild, resolve: () => Promise<QueueTrack[]>, { next = false } = {}): Promise<AddResult> {
     const guildId = guild.id;
-    const state = this.queueManager.getState(guildId);
+    const session = this.session(guildId);
+    session.guild = guild;
+    session.pendingAdds++;
 
-    const trackToPlay = track ?? state.queue.currentTrack ?? state.queue.nextTrack;
-    if (!trackToPlay) {
-      console.log(`[MusicPlayer] No hay pista para reproducir en guild ${guildId}`);
-      await this.handleQueueEnd(guildId);
-      return;
-    }
+    const resolved = timed('buscar', resolve);
+    resolved.catch(() => {}); // se atiende al llegar su turno
 
-    if (this.destroying.has(guildId)) return;
+    const result = session.adding.then(async (): Promise<AddResult> => {
+      const [track] = await resolved;
+      if (this.sessions.get(guildId) !== session) return { status: 'cancelled' };
+      if (!track) return { status: 'not-found' };
 
-    // Primero la conexión: si falla, no es culpa de la canción y no se abre su audio
-    let player = this.voiceManager.getPlayer(guildId);
-    if (!player) {
-      try {
-        if (!state.voiceState.channelId) {
-          throw new Error('No hay canal de voz para reproducir');
-        }
-        player = await this.voiceManager.connect(guild, state.voiceState.channelId);
-      } catch (error) {
-        console.error(`[MusicPlayer] Error conectando a voz en guild ${guildId}:`, error);
-        this.emitError(guildId, error as Error, trackToPlay);
-        await this.notify(guildId, { content: `❌ ${(error as Error).message}` });
-        return;
-      }
-    }
+      const queue = this.queueManager.getQueue(guildId);
+      const added = next ? queue.insertNext(track) : queue.add(track);
+      if (added === 0) return { status: 'full' };
 
-    try {
-      const { stream, format } = await this.musicService.openAudio(trackToPlay);
+      this.syncPreparation(guildId);
+      const position = queue.upcoming.findIndex((t) => t.id === track.id) + 1;
+      return { status: 'added', track, position };
+    }).finally(() => { session.pendingAdds--; });
 
-      const resource = createAudioResource(stream, {
-        // Sin FFmpeg solo se puede leer WebM/Opus
-        inputType: format === 'webm-opus' ? StreamType.WebmOpus : StreamType.Arbitrary,
-        metadata: { track: trackToPlay },
-        inlineVolume: true,
-      });
+    session.adding = result.catch(() => {});
+    return result;
+  }
 
-      resource.volume?.setVolume(state.queue.volume);
+  /** ¿Hay alguna petición de añadir todavía sin resolver? */
+  isBusy(guildId: string): boolean {
+    return (this.sessions.get(guildId)?.pendingAdds ?? 0) > 0;
+  }
 
-      this.currentResources.set(guildId, resource);
+  /** Empieza la canción actual si no hay ya una sonando o cargando */
+  async play(guild: Guild): Promise<void> {
+    const session = this.session(guild.id);
+    session.guild = guild;
+    if (!session.playback) await this.load(guild.id, session);
+  }
 
-      player.play(resource);
-      state.setPlaybackState('playing');
+  /**
+   * Pasa a la siguiente o a `position` (1 = siguiente) sin esperar a que cargue.
+   * Devuelve `null`, sin alterar nada, si no hay actual o la posición no existe.
+   */
+  skip(guildId: string, position?: number): { current: QueueTrack | null } | null {
+    const queue = this.queueManager.getQueue(guildId);
+    if (!queue.current) return null;
 
-      const currentIdx = state.queue.allTracks.findIndex(t => t.id === trackToPlay.id);
-      if (currentIdx >= 0) {
-        // Usar método público para establecer índice
-        (state.queue as any).currentIndex = currentIdx;
-      }
+    if (position === undefined) queue.advance('skip');
+    else if (!queue.jumpTo(position)) return null;
 
-      const event: PlayerEvent = {
-        type: 'trackStart',
-        guildId,
-        track: trackToPlay,
-        timestamp: Date.now(),
-      };
-      this.emitTrackStart(event);
+    const session = this.session(guildId);
+    this.halt(guildId, session);
+    this.loadInBackground(guildId, session);
+    return { current: queue.current };
+  }
 
-      await this.sendNowPlaying(guildId, trackToPlay);
-
-      this.setupTrackEndListener(guildId, player, trackToPlay);
-
-    } catch (error) {
-      console.error(`[MusicPlayer] Error reproduciendo en guild ${guildId}:`, error);
-      await this.handleTrackError(guildId, trackToPlay, error as Error);
-    }
+  /** Quita las pendientes y devuelve cuántas eran */
+  clear(guildId: string): number {
+    const removed = this.queueManager.getQueue(guildId).clearUpcoming();
+    this.syncPreparation(guildId);
+    return removed;
   }
 
   pause(guildId: string): boolean {
-    const player = this.voiceManager.getPlayer(guildId);
-    if (player && player.state.status === 'playing') {
-      player.pause(true);
-      this.queueManager.getState(guildId).setPlaybackState('paused');
-      return true;
-    }
-    return false;
+    if (!this.voiceManager.getPlayer(guildId)?.pause(true)) return false;
+    this.queueManager.getState(guildId).setPlaybackState('paused');
+    return true;
   }
 
   resume(guildId: string): boolean {
-    const player = this.voiceManager.getPlayer(guildId);
-    if (player && player.state.status === 'paused') {
-      player.pause(false);
-      this.queueManager.getState(guildId).setPlaybackState('playing');
-      return true;
-    }
-    return false;
-  }
-
-  skip(guildId: string): boolean {
-    const player = this.voiceManager.getPlayer(guildId);
-    if (player && (player.state.status === 'playing' || player.state.status === 'paused' || player.state.status === 'buffering')) {
-      player.stop(true);
-      return true;
-    }
-    return false;
+    if (!this.voiceManager.getPlayer(guildId)?.unpause()) return false;
+    this.queueManager.getState(guildId).setPlaybackState('playing');
+    return true;
   }
 
   async stop(guildId: string): Promise<void> {
-    const player = this.voiceManager.getPlayer(guildId);
-    if (player) {
-      player.stop(true);
+    const session = this.sessions.get(guildId);
+    this.sessions.delete(guildId);
+    if (session) {
+      this.discardPrepared(session);
+      this.halt(guildId, session);
     }
 
     const state = this.queueManager.getState(guildId);
-    state.queue.clear(false);
+    state.queue.reset();
     state.setPlaybackState('idle');
-    this.currentResources.delete(guildId);
 
     await this.voiceManager.disconnect(guildId);
   }
 
-  setVolume(guildId: string, volume: number): void {
-    const clamped = Math.max(0, Math.min(1, volume));
-    const state = this.queueManager.getState(guildId);
-    state.queue.setVolume(clamped);
-
-    const resource = this.currentResources.get(guildId);
-    resource?.volume?.setVolume(clamped);
-  }
-
-  setLoopMode(guildId: string, mode: 'off' | 'track' | 'queue'): void {
-    this.queueManager.getState(guildId).queue.setLoopMode(mode);
-  }
-
-  getNowPlaying(guildId: string): { track: QueueTrack | null; progress: number; duration: number } | null {
-    const state = this.queueManager.getState(guildId);
-    const track = state.queue.currentTrack;
-    if (!track) return null;
-
-    const resource = this.currentResources.get(guildId);
-    const progress = resource?.playbackDuration ?? 0;
-
-    return { track, progress, duration: track.duration * 1000 };
-  }
-
-  private setupTrackEndListener(guildId: string, player: AudioPlayer, track: QueueTrack): void {
-    const onEnd = async (_oldState: unknown, reason: TrackEndReason) => {
-      player.off('idle', onEnd);
-      player.off('error', onError);
-
-      if (this.destroying.has(guildId)) return;
-
-      const state = this.queueManager.getState(guildId);
-      const currentTrack = state.queue.currentTrack;
-
-      const event: PlayerEvent = {
-        type: 'trackEnd',
-        guildId,
-        track: currentTrack ?? undefined,
-        timestamp: Date.now(),
-      };
-      this.emitTrackEnd(event, reason);
-
-      switch (reason) {
-        case 'finished':
-        case 'skip':
-          await this.playNext(guildId);
-          break;
-        case 'error':
-          await this.playNext(guildId);
-          break;
-        case 'stop':
-        case 'queueEnd':
-          await this.handleQueueEnd(guildId);
-          break;
-      }
-    };
-
-    const onError = (error: Error) => {
-      player.off('idle', onEnd);
-      this.emitPlayerError(guildId, error);
-      this.handleTrackError(guildId, track, error);
-    };
-
-    player.once('idle', onEnd);
-    player.once('error', onError);
-  }
-
-  private async playNext(guildId: string): Promise<void> {
-    const state = this.queueManager.getState(guildId);
-    const nextTrack = state.queue.next();
-
-    if (nextTrack) {
-      await this.play(await this.getGuild(guildId), nextTrack);
-    } else {
-      await this.handleQueueEnd(guildId);
+  async destroyAll(): Promise<void> {
+    for (const guildId of this.queueManager.getAllStates().keys()) {
+      await this.stop(guildId);
     }
   }
 
-  private async handleQueueEnd(guildId: string): Promise<void> {
-    const state = this.queueManager.getState(guildId);
-    state.setPlaybackState('idle');
-    this.currentResources.delete(guildId);
-
-    const event: PlayerEvent = {
-      type: 'queueEnd',
-      guildId,
-      timestamp: Date.now(),
-    };
-    this.emitQueueEnd(guildId);
+  setVolume(guildId: string, volume: number): void {
+    const queue = this.queueManager.getQueue(guildId);
+    queue.setVolume(volume);
+    this.sessions.get(guildId)?.playback?.resource?.volume?.setVolume(queue.volume);
   }
 
-  private async handleTrackError(guildId: string, track: QueueTrack | undefined, error: Error): Promise<void> {
+  setLoopMode(guildId: string, mode: LoopMode): void {
+    this.queueManager.getQueue(guildId).setLoopMode(mode);
+    this.syncPreparation(guildId);
+  }
+
+  getNowPlaying(guildId: string): { track: QueueTrack; progress: number; duration: number } | null {
+    const track = this.queueManager.getQueue(guildId).current;
+    if (!track) return null;
+
+    const progress = this.sessions.get(guildId)?.playback?.resource?.playbackDuration ?? 0;
+    return { track, progress, duration: track.duration * 1000 };
+  }
+
+  // ===== CARGA Y FIN DE UNA CANCIÓN =====
+
+  private async load(guildId: string, session: Session): Promise<void> {
+    const state = this.queueManager.getState(guildId);
+    const track = state.queue.current;
+    if (!track) {
+      this.discardPrepared(session);
+      state.setPlaybackState('idle');
+      return;
+    }
+
+    const playback: Playback = {};
+    session.playback = playback;
+    const since = Date.now();
+
+    const [voice, audio] = await Promise.allSettled([
+      this.connect(guildId, session),
+      this.takeAudio(session, track),
+    ]);
+    const discardAudio = () => {
+      if (audio.status === 'fulfilled') audio.value.stream.destroy();
+    };
+
+    if (this.sessions.get(guildId) !== session || session.playback !== playback) {
+      discardAudio();
+      // Si /stop llegó mientras se conectaba, el bot no debe quedarse en el canal
+      if (voice.status === 'fulfilled' && !this.sessions.has(guildId)) await this.voiceManager.disconnect(guildId);
+      return;
+    }
+
+    // Un fallo de conexión no es culpa de la canción: se queda como actual
+    if (voice.status === 'rejected') {
+      discardAudio();
+      session.playback = undefined;
+      state.setPlaybackState('idle');
+      console.error(`[MusicPlayer] Error conectando a voz en guild ${guildId}:`, voice.reason);
+      await this.notify(guildId, { content: `❌ ${(voice.reason as Error).message}` });
+      return;
+    }
+
+    try {
+      if (audio.status === 'rejected') throw audio.reason;
+      this.start(guildId, session, playback, voice.value, track, audio.value, since);
+    } catch (error) {
+      discardAudio();
+      await this.fail(guildId, session, playback, track, error);
+    }
+  }
+
+  private start(
+    guildId: string,
+    session: Session,
+    playback: Playback,
+    player: AudioPlayer,
+    track: QueueTrack,
+    { stream, format }: TrackAudio,
+    since: number,
+  ): void {
+    const state = this.queueManager.getState(guildId);
+    const resource = createAudioResource(stream, {
+      // Sin FFmpeg solo se puede leer WebM/Opus
+      inputType: format === 'webm-opus' ? StreamType.WebmOpus : StreamType.Arbitrary,
+      metadata: { track },
+      inlineVolume: true,
+    });
+    resource.volume?.setVolume(state.queue.volume);
+    playback.resource = resource;
+
+    const sentAt = Date.now();
+    const onPlaying = () => {
+      console.log(`[Tiempos] empezar a sonar: ${Date.now() - sentAt} ms (${Date.now() - since} ms en total)`);
+    };
+    const onIdle = () => {
+      if (session.playback !== playback) return;
+      this.release(session);
+      state.queue.advance('finished');
+      this.loadInBackground(guildId, session);
+    };
+    const onError = (error: Error) => {
+      if (session.playback !== playback) return;
+      void this.fail(guildId, session, playback, track, error);
+    };
+
+    playback.detach = () => {
+      player.off('playing', onPlaying);
+      player.off('idle', onIdle);
+      player.off('error', onError);
+    };
+    player.once('playing', onPlaying);
+    player.once('idle', onIdle);
+    player.once('error', onError);
+
+    player.play(resource);
+    state.setPlaybackState('playing');
+
+    void this.notify(guildId, { embeds: [this.buildNowPlayingEmbed(track, state.queue)] });
+    this.syncPreparation(guildId);
+  }
+
+  /** Avisa de que la canción falló y pasa a la siguiente */
+  private async fail(
+    guildId: string,
+    session: Session,
+    playback: Playback,
+    track: QueueTrack,
+    error: unknown,
+  ): Promise<void> {
+    if (session.playback !== playback) return;
+    this.release(session);
+    this.queueManager.getQueue(guildId).advance('error');
+
     const musicError = toMusicError(error);
-    this.emitError(guildId, musicError, track);
     console.error(`[MusicPlayer] Error (${musicError.category}) en pista guild ${guildId}:`, error);
     if (musicError.category === 'cookies') {
       console.warn('[MusicPlayer] Las cookies parecen caducadas: exporta unas nuevas');
     }
-    const title = track ? ` **${track.title}**` : '';
-    await this.notify(guildId, { content: `❌ No se pudo reproducir${title}: ${musicError.message}` });
+    const notice = this.notify(guildId, {
+      content: `❌ No se pudo reproducir **${track.title}**: ${musicError.message}`,
+    });
+
+    this.loadInBackground(guildId, session);
+    await notice;
   }
 
-  private async sendNowPlaying(guildId: string, track: QueueTrack): Promise<void> {
-    const state = this.queueManager.getState(guildId);
-    await this.notify(guildId, { embeds: [this.buildNowPlayingEmbed(track, state.queue)] });
+  private loadInBackground(guildId: string, session: Session): void {
+    this.load(guildId, session).catch((error) => {
+      console.error(`[MusicPlayer] Error inesperado cargando en guild ${guildId}:`, error);
+    });
   }
+
+  /** Deja de atender a la reproducción en curso, sin tocar el audio */
+  private release(session: Session): void {
+    clearTimeout(session.prepareTimer);
+    session.playback?.detach?.();
+    session.playback = undefined;
+  }
+
+  /** Corta la reproducción en curso; su aviso de fin ya no se atiende */
+  private halt(guildId: string, session: Session): void {
+    this.release(session);
+    this.voiceManager.getPlayer(guildId)?.stop(true);
+  }
+
+  private session(guildId: string): Session {
+    let session = this.sessions.get(guildId);
+    if (!session) {
+      session = { adding: Promise.resolve(), pendingAdds: 0 };
+      this.sessions.set(guildId, session);
+    }
+    return session;
+  }
+
+  /** Conexión actual, la que esté en curso o una nueva */
+  private connect(guildId: string, session: Session): Promise<AudioPlayer> {
+    const player = this.voiceManager.getPlayer(guildId);
+    if (player) return Promise.resolve(player);
+
+    session.connecting ??= timed('conectar a voz', async () => {
+      const { channelId } = this.queueManager.getState(guildId).voiceState;
+      if (!session.guild || !channelId) throw new Error('No hay canal de voz para reproducir');
+      return this.voiceManager.connect(session.guild, channelId);
+    }).finally(() => { session.connecting = undefined; });
+    return session.connecting;
+  }
+
+  // ===== AUDIO =====
+
+  private async openAudio(track: QueueTrack): Promise<TrackAudio> {
+    const audio = await timed('abrir el audio', () => this.musicService.openAudio(track));
+    // Mientras nadie lo escuche, un error del stream no debe quedar sin capturar
+    audio.stream.on('error', () => {});
+    return audio;
+  }
+
+  /** Usa el audio preparado si es el de `track` y sigue sano; si no, lo abre */
+  private async takeAudio(session: Session, track: QueueTrack): Promise<TrackAudio> {
+    const prepared = session.prepared;
+    if (prepared?.trackId !== track.id) {
+      this.discardPrepared(session);
+      return this.openAudio(track);
+    }
+
+    session.prepared = undefined;
+    const audio = await prepared.audio;
+    if (audio && !audio.stream.destroyed) return audio;
+    return this.openAudio(track);
+  }
+
+  /**
+   * Ajusta el audio preparado a la canción que sonará después: descarta el que ya
+   * no sirva y abre el nuevo cuando queda poco para que termine la actual.
+   */
+  private syncPreparation(guildId: string): void {
+    const session = this.sessions.get(guildId);
+    if (!session) return;
+    clearTimeout(session.prepareTimer);
+
+    const queue = this.queueManager.getQueue(guildId);
+    const next = queue.peekNext();
+    if (session.prepared && session.prepared.trackId !== next?.id) this.discardPrepared(session);
+
+    const { current } = queue;
+    const resource = session.playback?.resource;
+    // Un directo no tiene final previsto
+    if (!next || session.prepared || !resource || !current || current.raw?.isLive || current.duration <= 0) return;
+
+    const wait = current.duration * 1000 - resource.playbackDuration - PREPARE_LEAD_MS;
+    if (wait > 0) {
+      // Al vencer se recalcula: el tiempo en pausa no cuenta
+      session.prepareTimer = setTimeout(() => this.syncPreparation(guildId), wait);
+      return;
+    }
+
+    session.prepared = {
+      trackId: next.id,
+      audio: this.openAudio(next).catch((error) => {
+        console.warn(`[MusicPlayer] No se pudo preparar la siguiente en guild ${guildId}:`, error);
+        return null;
+      }),
+    };
+  }
+
+  private discardPrepared(session: Session): void {
+    const { prepared } = session;
+    session.prepared = undefined;
+    void prepared?.audio.then((audio) => audio?.stream.destroy());
+  }
+
+  // ===== AVISOS =====
 
   /** Envía un mensaje al canal de texto del servidor, si se conoce */
   private async notify(guildId: string, message: { content?: string; embeds?: object[] }): Promise<void> {
-    const state = this.queueManager.getState(guildId);
-    const channelId = state.textChannelId ?? this.defaultNotifyChannel(guildId);
-
-    if (!channelId) return;
+    const { textChannelId } = this.queueManager.getState(guildId);
+    if (!textChannelId) return;
 
     try {
-      const channel = await this.getChannel(channelId);
+      const channel = await this.getChannel(textChannelId);
       if (!channel?.isTextBased()) return;
 
       await channel.send(message);
@@ -329,11 +432,9 @@ export class MusicPlayer {
     }
   }
 
-  private buildNowPlayingEmbed(track: QueueTrack, queue: ReturnType<QueueManager['getQueue']>): object {
+  private buildNowPlayingEmbed(track: QueueTrack, queue: Queue): object {
     const sourceLabel = track.source === 'youtube_music' ? '🎵 YouTube Music' :
-                       track.source === 'youtube' ? '▶️ YouTube' :
-                       track.source === 'spotify' ? '🟢 Spotify' :
-                       track.source === 'soundcloud' ? '🟠 SoundCloud' : '❓';
+                       track.source === 'youtube' ? '▶️ YouTube' : '❓';
 
     return {
       color: 0x1DB954,
@@ -341,10 +442,10 @@ export class MusicPlayer {
       description: `**[${track.title}](${track.url})**\n${track.author}`,
       thumbnail: track.thumbnail ? { url: track.thumbnail } : undefined,
       fields: [
-        { name: '⏱️ Duración', value: formatDuration(track.duration * 1000), inline: true },
+        { name: '⏱️ Duración', value: formatTrackDuration(track), inline: true },
         { name: '🔊 Volumen', value: `${Math.round(queue.volume * 100)}%`, inline: true },
         { name: '🔁 Bucle', value: queue.loopMode === 'off' ? 'Apagado' : queue.loopMode === 'track' ? 'Pista' : 'Cola', inline: true },
-        { name: '📋 Cola', value: `${queue.length} pista(s)`, inline: true },
+        { name: '📋 Pendientes', value: `${queue.length} pista(s)`, inline: true },
         { name: '🎵 Fuente', value: sourceLabel, inline: true },
         { name: '👤 Pedida por', value: `<@${track.requestedBy}>`, inline: true },
       ],
@@ -352,26 +453,14 @@ export class MusicPlayer {
       timestamp: new Date().toISOString(),
     };
   }
+}
 
-  private async getGuild(guildId: string): Promise<Guild> {
-    const client = this.voiceManager.getConnection(guildId);
-    // This is a workaround - in practice this should be injected
-    throw new Error('getGuild not implemented - should be injected from client');
-  }
-
-  private async getChannel(channelId: string): Promise<TextChannel | null> {
-    throw new Error('getChannel not implemented - should be injected from client');
-  }
-
-  async destroy(guildId: string): Promise<void> {
-    this.destroying.add(guildId);
-    await this.stop(guildId);
-    this.destroying.delete(guildId);
-  }
-
-  async destroyAll(): Promise<void> {
-    for (const guildId of this.queueManager.getAllStates().keys()) {
-      await this.destroy(guildId);
-    }
+/** Ejecuta un paso y deja en el log cuánto ha tardado */
+async function timed<T>(step: string, run: () => Promise<T>): Promise<T> {
+  const start = Date.now();
+  try {
+    return await run();
+  } finally {
+    console.log(`[Tiempos] ${step}: ${Date.now() - start} ms`);
   }
 }

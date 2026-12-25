@@ -3,71 +3,57 @@ import type { QueueTrack, LoopMode, GuildSettings } from '@/types';
 import { cloneTrack } from './Track.js';
 
 export interface QueueOptions {
+  /** Máximo de canciones pendientes; 0 significa sin límite */
   maxSize?: number;
   defaultSettings?: Partial<GuildSettings>;
 }
 
+/** Por qué deja de sonar la actual: termina sola, salto manual o fallo */
+export type AdvanceReason = 'finished' | 'skip' | 'error';
+
+const HISTORY_SIZE = 50;
+
 /**
- * Cola de reproducción thread-safe (single-threaded JS, pero previene race conditions lógicas)
+ * Canción actual, pendientes e historial.
+ * Invariante: si no hay actual, no hay pendientes.
  */
 export class Queue {
-  private readonly _guildId: string;
-  private tracks: QueueTrack[] = [];
-  private history: QueueTrack[] = [];
-  private currentIndex = -1;
+  private _current: QueueTrack | null = null;
+  private _upcoming: QueueTrack[] = [];
+  private _history: QueueTrack[] = [];
   private settings: GuildSettings;
-  private maxSize: number;
+  private readonly maxSize: number;
 
-  constructor(guildId: string, options: QueueOptions = {}) {
-    this._guildId = guildId;
+  constructor(options: QueueOptions = {}) {
     this.maxSize = options.maxSize ?? 200;
     this.settings = {
       volume: options.defaultSettings?.volume ?? 0.5,
       loopMode: options.defaultSettings?.loopMode ?? 'off',
-      autoplay: options.defaultSettings?.autoplay ?? false,
-      textChannelId: options.defaultSettings?.textChannelId,
     };
   }
 
-  // ===== GETTERS =====
+  // ===== CONSULTAS =====
 
-  get guildId(): string {
-    return this._guildId;
+  get current(): QueueTrack | null {
+    return this._current;
   }
 
+  get upcoming(): readonly QueueTrack[] {
+    return this._upcoming;
+  }
+
+  /** Ya sonadas, de la más antigua a la más reciente */
+  get history(): readonly QueueTrack[] {
+    return this._history;
+  }
+
+  /** Número de canciones pendientes */
   get length(): number {
-    return this.tracks.length;
-  }
-
-  get currentTrack(): QueueTrack | null {
-    if (this.currentIndex >= 0 && this.currentIndex < this.tracks.length) {
-      return this.tracks[this.currentIndex];
-    }
-    return null;
-  }
-
-  get nextTrack(): QueueTrack | null {
-    const nextIdx = this.currentIndex + 1;
-    if (nextIdx >= 0 && nextIdx < this.tracks.length) {
-      return this.tracks[nextIdx];
-    }
-    return null;
-  }
-
-  get previousTrack(): QueueTrack | null {
-    const prevIdx = this.currentIndex - 1;
-    if (prevIdx >= 0 && prevIdx < this.history.length) {
-      return this.history[prevIdx];
-    }
-    return null;
-  }
-
-  get isPlaying(): boolean {
-    return this.currentIndex >= 0 && this.currentIndex < this.tracks.length;
+    return this._upcoming.length;
   }
 
   get isEmpty(): boolean {
-    return this.tracks.length === 0;
+    return !this._current;
   }
 
   get volume(): number {
@@ -78,31 +64,13 @@ export class Queue {
     return this.settings.loopMode;
   }
 
-  get autoplay(): boolean {
-    return this.settings.autoplay;
+  /** La que sonará si la actual termina sola */
+  peekNext(): QueueTrack | null {
+    if (this.loopMode === 'track') return this._current;
+    return this._upcoming[0] ?? (this.loopMode === 'queue' ? this._current : null);
   }
 
-  get textChannelId(): string | undefined {
-    return this.settings.textChannelId;
-  }
-
-  get allTracks(): readonly QueueTrack[] {
-    return this.tracks;
-  }
-
-  get upcomingTracks(): readonly QueueTrack[] {
-    return this.tracks.slice(this.currentIndex + 1);
-  }
-
-  get historyTracks(): readonly QueueTrack[] {
-    return [...this.history].reverse();
-  }
-
-  get currentIndexNum(): number {
-    return this.currentIndex;
-  }
-
-  // ===== SETTINGS =====
+  // ===== AJUSTES =====
 
   setVolume(volume: number): void {
     this.settings.volume = Math.max(0, Math.min(1, volume));
@@ -112,198 +80,74 @@ export class Queue {
     this.settings.loopMode = mode;
   }
 
-  toggleAutoplay(): boolean {
-    this.settings.autoplay = !this.settings.autoplay;
-    return this.settings.autoplay;
+  // ===== OPERACIONES =====
+
+  /** Añade al final y devuelve cuántas entraron */
+  add(tracks: QueueTrack | QueueTrack[]): number {
+    return this.insert(tracks, this._upcoming.length);
   }
 
-  setTextChannelId(channelId: string | undefined): void {
-    this.settings.textChannelId = channelId;
+  /** Añade justo después de la actual y devuelve cuántas entraron */
+  insertNext(tracks: QueueTrack | QueueTrack[]): number {
+    return this.insert(tracks, 0);
   }
 
-  getSettings(): GuildSettings {
-    return { ...this.settings };
+  /** Aplica la tabla de avance y devuelve la nueva actual */
+  advance(reason: AdvanceReason): QueueTrack | null {
+    const finished = this._current;
+    if (!finished) return null;
+    if (reason === 'finished' && this.loopMode === 'track') return finished;
+
+    this.retire([finished], reason !== 'error');
+    this._current = this._upcoming.shift() ?? null;
+    return this._current;
   }
 
   /**
-   * Establece el índice actual (para sincronización con reproductor)
+   * Salta a una posición de las pendientes (1 = siguiente).
+   * Devuelve `null`, sin alterar nada, si la posición no existe.
    */
-  setCurrentIndex(index: number): void {
-    if (index >= -1 && index < this.tracks.length) {
-      this.currentIndex = index;
-    }
+  jumpTo(position: number): QueueTrack | null {
+    const target = this._upcoming[position - 1];
+    if (!this._current || !target) return null;
+
+    const skipped = [this._current, ...this._upcoming.splice(0, position).slice(0, -1)];
+    this._current = target;
+    this.retire(skipped, true);
+    return target;
   }
 
-  // ===== OPERACIONES DE COLA =====
-
-  addTracks(tracks: QueueTrack | QueueTrack[]): number {
-    const toAdd = Array.isArray(tracks) ? tracks : [tracks];
-    const availableSpace = this.maxSize > 0 ? this.maxSize - this.tracks.length : toAdd.length;
-
-    if (availableSpace <= 0) return 0;
-
-    const actualToAdd = toAdd.slice(0, availableSpace).map(cloneTrack);
-    this.tracks.push(...actualToAdd);
-    return actualToAdd.length;
+  /** Quita las pendientes y devuelve cuántas eran */
+  clearUpcoming(): number {
+    return this._upcoming.splice(0).length;
   }
 
-  insertNext(tracks: QueueTrack | QueueTrack[]): number {
-    const toAdd = Array.isArray(tracks) ? tracks : [tracks];
-    const insertIndex = this.currentIndex + 1;
-    const availableSpace = this.maxSize > 0 ? this.maxSize - this.tracks.length : toAdd.length;
-
-    if (availableSpace <= 0) return 0;
-
-    const actualToAdd = toAdd.slice(0, availableSpace).map(cloneTrack);
-    this.tracks.splice(insertIndex, 0, ...actualToAdd);
-    return actualToAdd.length;
+  reset(): void {
+    this._current = null;
+    this._upcoming = [];
+    this._history = [];
   }
 
-  remove(index: number): QueueTrack | null {
-    if (index < 0 || index >= this.tracks.length) return null;
+  private insert(tracks: QueueTrack | QueueTrack[], index: number): number {
+    const toAdd = (Array.isArray(tracks) ? tracks : [tracks]).map(cloneTrack);
+    let added = 0;
 
-    const [removed] = this.tracks.splice(index, 1);
-
-    if (index <= this.currentIndex && this.currentIndex > 0) {
-      this.currentIndex--;
-    } else if (index === this.currentIndex && this.tracks.length === 0) {
-      this.currentIndex = -1;
+    // Sin actual, la primera pasa directamente a serlo y no cuenta para el límite
+    if (!this._current && toAdd.length > 0) {
+      this._current = toAdd.shift()!;
+      added++;
     }
 
-    return removed;
+    const space = this.maxSize > 0 ? Math.max(0, this.maxSize - this._upcoming.length) : toAdd.length;
+    const fitting = toAdd.slice(0, space);
+    this._upcoming.splice(index, 0, ...fitting);
+    return added + fitting.length;
   }
 
-  move(fromIndex: number, toIndex: number): boolean {
-    if (fromIndex < 0 || fromIndex >= this.tracks.length) return false;
-    if (toIndex < 0 || toIndex >= this.tracks.length) return false;
-    if (fromIndex === toIndex) return true;
-
-    const [track] = this.tracks.splice(fromIndex, 1);
-    this.tracks.splice(toIndex, 0, track);
-
-    if (fromIndex <= this.currentIndex && toIndex > this.currentIndex) {
-      this.currentIndex--;
-    } else if (fromIndex >= this.currentIndex && toIndex <= this.currentIndex) {
-      this.currentIndex++;
-    } else if (fromIndex === this.currentIndex) {
-      this.currentIndex = toIndex;
-    }
-
-    return true;
-  }
-
-  clear(keepCurrent = false): QueueTrack[] {
-    const removed = keepCurrent && this.isPlaying
-      ? this.tracks.splice(1)
-      : this.tracks.splice(keepCurrent && this.isPlaying ? 1 : 0);
-
-    if (!keepCurrent || !this.isPlaying) {
-      this.currentIndex = -1;
-    }
-
-    return removed.map(cloneTrack);
-  }
-
-  shuffle(): void {
-    if (this.tracks.length <= 1) return;
-
-    const start = this.currentIndex + 1;
-    const toShuffle = this.tracks.splice(start);
-    for (let i = toShuffle.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [toShuffle[i], toShuffle[j]] = [toShuffle[j], toShuffle[i]];
-    }
-    this.tracks.push(...toShuffle);
-  }
-
-  // ===== NAVEGACIÓN =====
-
-  next(): QueueTrack | null {
-    if (this.tracks.length === 0) {
-      this.currentIndex = -1;
-      return null;
-    }
-
-    if (this.isPlaying) {
-      this.history.push(this.tracks[this.currentIndex]);
-      if (this.history.length > 50) this.history.shift();
-    }
-
-    switch (this.settings.loopMode) {
-      case 'track':
-        return this.currentTrack;
-
-      case 'queue':
-        this.currentIndex++;
-        if (this.currentIndex >= this.tracks.length) {
-          this.currentIndex = 0;
-        }
-        return this.currentTrack;
-
-      case 'off':
-      default:
-        this.currentIndex++;
-        if (this.currentIndex >= this.tracks.length) {
-          this.currentIndex = -1;
-          return null;
-        }
-        return this.currentTrack;
-    }
-  }
-
-  previous(): QueueTrack | null {
-    if (this.currentIndex <= 0) return null;
-
-    if (this.isPlaying) {
-      const current = this.tracks[this.currentIndex];
-      this.tracks.splice(this.currentIndex, 1);
-      this.tracks.splice(this.currentIndex, 0, current);
-    }
-
-    if (this.history.length > 0) {
-      const prev = this.history.pop()!;
-      this.tracks.splice(this.currentIndex, 0, prev);
-      this.currentIndex--;
-      return this.currentTrack;
-    }
-
-    this.currentIndex--;
-    return this.currentTrack;
-  }
-
-  jumpTo(index: number): QueueTrack | null {
-    if (index < 0 || index >= this.tracks.length) return null;
-
-    if (this.isPlaying && index > this.currentIndex) {
-      const skipped = this.tracks.splice(this.currentIndex + 1, index - this.currentIndex);
-      this.history.push(...skipped);
-      if (this.history.length > 50) this.history.splice(0, this.history.length - 50);
-    }
-
-    this.currentIndex = index;
-    return this.currentTrack;
-  }
-
-  // ===== SERIALIZACIÓN =====
-
-  toJSON(): object {
-    return {
-      guildId: this._guildId,
-      currentIndex: this.currentIndex,
-      settings: this.settings,
-      tracks: this.tracks.map(t => ({
-        id: t.id,
-        title: t.title,
-        author: t.author,
-        duration: t.duration,
-        url: t.url,
-        source: t.source,
-      })),
-      history: this.history.map(t => ({
-        id: t.id,
-        title: t.title,
-        author: t.author,
-      })),
-    };
+  /** Manda al historial y, con bucle de cola, de vuelta al final de las pendientes */
+  private retire(tracks: QueueTrack[], mayRepeat: boolean): void {
+    this._history.push(...tracks);
+    this._history.splice(0, Math.max(0, this._history.length - HISTORY_SIZE));
+    if (mayRepeat && this.loopMode === 'queue') this._upcoming.push(...tracks);
   }
 }

@@ -23,7 +23,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   const guildId = interaction.guildId!;
   const state = deps.queueManager.getState(guildId);
 
-  if (!state.queue.isPlaying) {
+  if (!state.queue.current) {
     await interaction.reply({
       content: '❌ No hay nada en cola para reanudar.',
       ephemeral: true,
@@ -45,7 +45,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     const embed = new EmbedBuilder()
       .setColor(0x1DB954)
       .setTitle('▶️ Reproducción reanudada')
-      .setDescription(`**${state.queue.currentTrack?.title ?? 'Desconocido'}**`)
+      .setDescription(`**${state.queue.current?.title ?? 'Desconocido'}**`)
       .setTimestamp();
 
     await interaction.reply({ embeds: [embed] });

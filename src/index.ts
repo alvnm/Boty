@@ -6,7 +6,6 @@ import {
   Partials,
   VoiceState,
   TextChannel,
-  Guild,
   Events,
 } from 'discord.js';
 import { loadConfig, getConfig } from '@/config/index.js';
@@ -57,20 +56,11 @@ const musicPlayer = new MusicPlayer({
   queueManager,
   voiceManager,
   musicService,
-  defaultNotifyChannel: (guildId) => queueManager.getState(guildId).textChannelId,
+  getChannel: async (channelId) => {
+    const channel = client.channels.cache.get(channelId);
+    return channel?.isTextBased() ? (channel as TextChannel) : null;
+  },
 });
-
-// Inyectar métodos de cliente en MusicPlayer
-(musicPlayer as any).getGuild = async (guildId: string): Promise<Guild> => {
-  const guild = client.guilds.cache.get(guildId);
-  if (!guild) throw new Error(`Guild ${guildId} no encontrado`);
-  return guild;
-};
-
-(musicPlayer as any).getChannel = async (channelId: string): Promise<TextChannel | null> => {
-  const channel = client.channels.cache.get(channelId);
-  return channel?.isTextBased() ? channel as TextChannel : null;
-};
 
 // ===== INYECCIÓN DE DEPENDENCIAS A COMANDOS =====
 const { injectPlayDeps } = await import('@/commands/music/play.js');
@@ -101,7 +91,7 @@ const { injectLoopDeps } = await import('@/commands/music/loop.js');
 injectLoopDeps({ queueManager, musicPlayer });
 
 const { injectClearDeps } = await import('@/commands/music/clear.js');
-injectClearDeps({ queueManager });
+injectClearDeps({ queueManager, musicPlayer });
 
 // ===== REGISTRO DE EVENTOS =====
 client.once(readyEvent.name, (...args) => readyEvent.execute(client, ...args));
@@ -123,11 +113,12 @@ client.on(Events.VoiceStateUpdate, async (oldState: VoiceState, newState: VoiceS
 
   // 1. Bot desconectado o movido
   if (newState.member?.id === botId) {
-    if (!newState.channelId && oldState.channelId) {
+    // Sin reproductor, la salida la hizo el propio bot (/stop o conexión fallida)
+    if (!newState.channelId && oldState.channelId && voiceManager.getPlayer(guildId)) {
       console.log(`[VoiceStateUpdate] Bot desconectado de guild ${guildId}`);
       state.updateVoiceState({ connected: false, channelId: undefined });
       state.setPlaybackState('idle');
-      await musicPlayer.destroy(guildId);
+      await musicPlayer.stop(guildId);
     } else if (newState.channelId && newState.channelId !== oldState.channelId) {
       console.log(`[VoiceStateUpdate] Bot movido a ${newState.channelId} en guild ${guildId}`);
       state.updateVoiceState({ channelId: newState.channelId });

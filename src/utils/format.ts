@@ -25,6 +25,13 @@ export function formatDurationSec(seconds: number): string {
 }
 
 /**
+ * Duración de una pista (en segundos); los directos no tienen
+ */
+export function formatTrackDuration(track: { duration: number; raw?: Record<string, unknown> }): string {
+  return track.raw?.isLive ? 'En vivo' : formatDurationSec(track.duration);
+}
+
+/**
  * Formatea número con separadores de miles
  */
 export function formatNumber(num: number): string {
@@ -59,31 +66,16 @@ export function createProgressBar(
 }
 
 /**
- * Formatea cola para embed de Discord
+ * Formatea un tramo de la cola para un embed; `firstPosition` es el número de la primera
  */
 export function formatQueueTracks(
-  tracks: readonly { title: string; author: string; duration: number; url: string }[],
-  currentIndex: number,
-  maxLines = 10
+  tracks: readonly { title: string; author: string; duration: number; url: string; raw?: Record<string, unknown> }[],
+  firstPosition: number
 ): string {
-  if (tracks.length === 0) return 'Cola vacía';
-
-  const start = Math.max(0, currentIndex - 1);
-  const end = Math.min(tracks.length, start + maxLines);
-  const lines: string[] = [];
-
-  for (let i = start; i < end; i++) {
-    const track = tracks[i];
-    const prefix = i === currentIndex ? '▶ ' : `${i + 1}. `;
-    const duration = formatDurationSec(track.duration);
-    lines.push(`${prefix}[${duration}] **${truncate(track.title, 50)}** - ${truncate(track.author, 30)}`);
-  }
-
-  if (tracks.length > end) {
-    lines.push(`... y ${tracks.length - end} más`);
-  }
-
-  return lines.join('\n');
+  return tracks
+    .map((track, i) =>
+      `${firstPosition + i}. [${formatTrackDuration(track)}] **${truncate(track.title, 50)}** - ${truncate(track.author, 30)}`)
+    .join('\n');
 }
 
 /**

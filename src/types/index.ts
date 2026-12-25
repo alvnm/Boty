@@ -32,8 +32,6 @@ export interface QueueTrack extends TrackMetadata {
 export interface GuildSettings {
   volume: number; // 0.0 - 1.0
   loopMode: LoopMode;
-  autoplay: boolean;
-  textChannelId?: string; // canal donde enviar now-playing
 }
 
 /** Estado de la conexión de voz */
@@ -45,26 +43,6 @@ export interface VoiceState {
   mute: boolean;
   selfDeaf: boolean;
   selfMute: boolean;
-}
-
-/** Eventos del reproductor */
-export type PlayerEventType =
-  | 'trackStart'
-  | 'trackEnd'
-  | 'trackError'
-  | 'queueEnd'
-  | 'queueEmpty'
-  | 'playerError'
-  | 'voiceDisconnect'
-  | 'voiceReconnecting'
-  | 'voiceReconnected';
-
-export interface PlayerEvent {
-  type: PlayerEventType;
-  guildId: string;
-  track?: QueueTrack;
-  error?: Error;
-  timestamp: number;
 }
 
 /** Opciones para búsqueda */
