@@ -11,6 +11,7 @@ import {
 } from '@discordjs/voice';
 import { Guild } from 'discord.js';
 import { QueueManager } from './QueueManager.js';
+import { watchCloseCodes } from './voiceCloseCode.js';
 
 export interface VoiceConnectionOptions {
   connectTimeout?: number;
@@ -49,11 +50,20 @@ export class VoiceConnectionManager {
       selfMute: false,
     });
 
+    const lastCloseCode = watchCloseCodes(connection, (message) => {
+      console.log(`[VoiceConnectionManager] ${message} (guild ${guildId})`);
+    });
+
     try {
       await entersState(connection, VoiceConnectionStatus.Ready, this.options.connectTimeout);
     } catch (error) {
-      connection.destroy();
-      throw new Error(`Timeout conectando al canal de voz: ${error instanceof Error ? error.message : 'Desconocido'}`);
+      const code = lastCloseCode() ?? 'ninguno';
+      const status = connection.state.status;
+      console.error(`[VoiceConnectionManager] No se pudo conectar en guild ${guildId}: estado ${status}, código de cierre ${code}`);
+      if (status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+      throw new Error(
+        `No se pudo conectar al canal de voz (código de cierre: ${code}): ${error instanceof Error ? error.message : 'Desconocido'}`,
+      );
     }
 
     const player = createAudioPlayer();
@@ -119,8 +129,11 @@ export class VoiceConnectionManager {
   }
 
   private setupConnectionListeners(guildId: string, connection: VoiceConnection, player: AudioPlayer): void {
-    connection.on(VoiceConnectionStatus.Disconnected, async () => {
-      console.log(`[VoiceConnectionManager] Desconectado guild ${guildId}`);
+    connection.on(VoiceConnectionStatus.Disconnected, async (_oldState, newState) => {
+      const code = 'closeCode' in newState ? newState.closeCode : 'ninguno';
+      console.log(
+        `[VoiceConnectionManager] Desconectado guild ${guildId}: motivo ${newState.reason}, código de cierre ${code}`,
+      );
       await this.attemptReconnect(guildId);
     });
 

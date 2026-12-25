@@ -1,298 +1,273 @@
-// ===== SERVICIO YOUTUBE MUSIC (WRAPPER PLAY-DL + YTDL-CORE) =====
-import playdl from 'play-dl';
-import { Ytdl } from '@distube/ytdl-core';
-import type { SearchOptions, SearchResult, QueueTrack, TrackSource } from '@/types';
+// ===== SERVICIO DE MÚSICA (ÚNICO PUNTO QUE CONOCE @distube/ytdl-core) =====
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import type { Readable } from 'node:stream';
+import {
+  chooseFormat,
+  SearchType,
+  Ytdl,
+  YtdlError,
+  type VideoFormat,
+  type YtdlErrorCode,
+  type YtdlOptions,
+} from '@distube/ytdl-core';
 import { createTrack } from '@/structures/Track.js';
-import { getConfig } from '@/config/index.js';
-import { Readable } from 'stream';
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import type { QueueTrack } from '@/types';
 
-/** Tipos internos simplificados (duck typing para evitar conflictos de tipos) */
-interface PlayDLVideo {
-  video_details: PlayDLVideoDetails;
-  LiveStreamData: { isLive: boolean; dashManifestUrl: string | null; hlsManifestUrl: string | null };
-  html5player: string;
-  format: any[];
-  related_videos: string[];
-  type: 'video';
+/** Lo que el servicio usa del cliente de YouTube (permite simularlo en pruebas) */
+export type YoutubeClient = Pick<Ytdl, 'search' | 'getInfo' | 'download'>;
+
+/** `webm-opus` se puede enviar a Discord tal cual; `other` necesita FFmpeg */
+export type AudioFormatKind = 'webm-opus' | 'other';
+
+export interface TrackAudio {
+  stream: Readable;
+  format: AudioFormatKind;
 }
 
-interface PlayDLVideoDetails {
-  id: string;
-  title: string;
-  url: string;
-  durationInSec: number;
-  durationRaw: string;
-  uploadedAt?: string;
-  thumbnail: { url: string; width: number; height: number };
-  channel: { name: string; verified: boolean; artist: boolean; id: string; url: string; icons: { url: string; width: number; height: number }[]; type: string; subscribers?: string };
-  views: number;
-  tags: string[];
-  likes: number;
-  live: boolean;
-  private: boolean;
-  discretionAdvised: boolean;
-  music: any[];
-  chapters: any[];
+/** Categorías del PRD; el reproductor decide con ellas sin conocer la librería */
+export type MusicErrorCategory = 'temporal' | 'definitivo' | 'edad' | 'bloqueo' | 'cookies';
+
+const USER_MESSAGES: Record<MusicErrorCategory, string> = {
+  temporal: 'Hubo un fallo temporal al hablar con YouTube. Inténtalo de nuevo.',
+  definitivo: 'El video no está disponible (privado, borrado, bloqueado o sin audio).',
+  edad: 'El video tiene restricción de edad; harían falta cookies de una cuenta verificada.',
+  bloqueo: 'YouTube está limitando las peticiones del bot. Inténtalo más tarde.',
+  cookies: 'YouTube considera cerrada la sesión de las cookies configuradas.',
+};
+
+// Códigos de `YtdlErrorCode` (dist/errors.js). Lo que no esté aquí es temporal.
+const CATEGORIES: Partial<Record<YtdlErrorCode, MusicErrorCategory>> = {
+  NOT_FOUND: 'definitivo',
+  PRIVATE: 'definitivo',
+  REGION_BLOCKED: 'definitivo',
+  MEMBERS_ONLY: 'definitivo',
+  PREMIUM_ONLY: 'definitivo',
+  NOT_STARTED: 'definitivo',
+  NO_FORMAT: 'definitivo',
+  INVALID_URL: 'definitivo',
+  AGE_RESTRICTED: 'edad',
+  BOT_CHECK: 'bloqueo',
+  RATE_LIMITED: 'bloqueo',
+  AUTH_FAILED: 'cookies',
+};
+
+/** Error con un mensaje apto para mostrar en Discord; el original queda en `cause` */
+export class MusicError extends Error {
+  override readonly name = 'MusicError';
+
+  constructor(readonly category: MusicErrorCategory, options?: ErrorOptions) {
+    super(USER_MESSAGES[category], options);
+  }
 }
 
-interface PlayDLPlaylist {
-  title: string;
-  url: string;
-  total_items?: number;
-  type: 'playlist';
+export function toMusicError(error: unknown): MusicError {
+  if (error instanceof MusicError) return error;
+  const category = YtdlError.is(error) ? CATEGORIES[error.code] : undefined;
+  return new MusicError(category ?? 'temporal', { cause: error });
 }
 
-interface PlayDLSearchResult {
-  type: 'video' | 'playlist';
-  id: string;
-  title: string;
-  url: string;
-  durationInSec?: number;
-  channel?: { name: string; id: string };
-  thumbnails?: { url: string }[];
-  total_items?: number;
+export interface MusicServiceOptions {
+  /** `name=value; ...` o el contenido de un export Netscape; tiene prioridad sobre el archivo */
+  cookies?: string;
+  cookiesFile?: string;
+  createClient?: (options: YtdlOptions) => YoutubeClient;
+  fetch?: typeof fetch;
 }
 
-/** Info de stream para ytdl-core */
-interface YTDLStreamInfo {
-  videoDetails: {
-    title: string;
-    author: string;
-    lengthSeconds: string;
-    thumbnails: { url: string }[];
-    videoId: string;
-    channelId: string;
-    viewCount: string;
-  };
-}
-
-/** Interfaz desacoplada para el servicio de música */
 export interface IMusicService {
   initialize(): Promise<void>;
-  search(options: SearchOptions): Promise<SearchResult>;
-  resolveTrack(url: string, requestedBy: string): Promise<QueueTrack | null>;
-  getStream(track: QueueTrack): Promise<{ stream: Readable; streamInfo: PlayDLVideoDetails }>;
-  extractVideoId(url: string): string | null;
-  isYTMusicUrl(url: string): boolean;
+  search(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
+  resolveTrack(url: string, requestedBy: string): Promise<QueueTrack>;
+  openAudio(track: QueueTrack): Promise<TrackAudio>;
+}
+
+export class YTMusicService implements IMusicService {
+  private client?: YoutubeClient;
+
+  constructor(private readonly options: MusicServiceOptions = {}) {}
+
+  async initialize(): Promise<void> {
+    this.getClient();
+  }
+
+  /** Busca canciones en YouTube Music y, si no hay o falla, videos en YouTube */
+  async search(query: string, requestedBy: string, limit = 5): Promise<QueueTrack[]> {
+    const client = this.getClient();
+    try {
+      const songs = await client.search(query, { type: SearchType.Song, limit });
+      if (songs.length > 0) return songs.map((song) => toTrack(song, 'youtube_music', requestedBy));
+    } catch (error) {
+      console.warn('[MusicService] Falló la búsqueda en YouTube Music, se usa YouTube:', errorMessage(error));
+    }
+
+    try {
+      const videos = await client.search(query, { type: SearchType.Video, limit });
+      return videos.map((video) => toTrack(video, 'youtube', requestedBy));
+    } catch (error) {
+      throw toMusicError(error);
+    }
+  }
+
+  /** Metadatos de un video a partir de su URL */
+  async resolveTrack(url: string, requestedBy: string): Promise<QueueTrack> {
+    try {
+      const { videoDetails } = await this.getClient().getInfo(url);
+      const source = url.includes('music.youtube.com') ? 'youtube_music' : 'youtube';
+      return toTrack(videoDetails, source, requestedBy);
+    } catch (error) {
+      throw toMusicError(error);
+    }
+  }
+
+  /** Abre el audio de una pista e indica su formato */
+  async openAudio(track: QueueTrack): Promise<TrackAudio> {
+    try {
+      const client = this.getClient();
+      const info = await client.getInfo(track.url);
+      const format = chooseFormat(info.formats, {
+        quality: 'highestaudio',
+        // En orden de preferencia: WebM/Opus, cualquier solo audio y, en último caso, audio con video
+        filter: [isWebmOpus, { hasAudio: true, hasVideo: false }, { hasAudio: true }],
+      });
+
+      const stream = client.download(info, { format });
+      // Se espera al primer dato para que los fallos de apertura lleguen aquí como rechazo
+      await once(stream, 'readable');
+      stream.on('error', () => {}); // evita un error sin capturar antes de que el reproductor escuche
+
+      return { stream, format: isWebmOpus(format) ? 'webm-opus' : 'other' };
+    } catch (error) {
+      throw toMusicError(error);
+    }
+  }
+
+  private getClient(): YoutubeClient {
+    this.client ??= this.createClient();
+    return this.client;
+  }
+
+  private createClient(): YoutubeClient {
+    const create = this.options.createClient ?? ((options: YtdlOptions) => new Ytdl(options));
+    const baseFetch = this.options.fetch;
+    const anonymous = () => create(baseFetch ? { fetch: baseFetch } : {});
+
+    const cookie = loadCookie(this.options);
+    if (!cookie) return anonymous();
+
+    try {
+      const client = create({ cookie, fetch: withSearchCookie(cookie, baseFetch ?? fetch) });
+      console.log('[MusicService] Cookies de YouTube aplicadas');
+      return client;
+    } catch {
+      // No se muestra el error: podría arrastrar datos de la cookie
+      console.warn('[MusicService] Las cookies no son de una sesión iniciada (falta SAPISID); se sigue sin ellas');
+      return anonymous();
+    }
+  }
+}
+
+/** Devuelve las cookies configuradas como cabecera `name=value; ...` */
+function loadCookie({ cookies, cookiesFile }: MusicServiceOptions): string | undefined {
+  let text = cookies?.trim();
+  if (!text && cookiesFile) {
+    try {
+      text = readFileSync(resolve(cookiesFile), 'utf-8').trim();
+    } catch {
+      console.warn(`[MusicService] No se pudo leer el archivo de cookies ${cookiesFile}; se sigue sin cookies`);
+      return undefined;
+    }
+  }
+  if (!text) return undefined;
+
+  const header = toCookieHeader(text);
+  if (!header) console.warn('[MusicService] Las cookies configuradas no son válidas; se sigue sin ellas');
+  return header || undefined;
+}
+
+function toCookieHeader(text: string): string {
+  const pairs = new Map<string, string>();
+  const netscape = text.includes('\t');
+
+  for (const raw of text.split(/\r?\n/)) {
+    // curl marca las cookies HttpOnly con este prefijo; no son comentarios
+    const line = raw.startsWith('#HttpOnly_') ? raw.slice('#HttpOnly_'.length) : raw;
+    if (line.startsWith('#') || !line.trim()) continue;
+
+    if (netscape) {
+      const [domain, , , , , name, value] = line.split('\t');
+      const host = domain.replace(/^\./, '');
+      if (name && value !== undefined && (host === 'youtube.com' || host.endsWith('.youtube.com'))) {
+        pairs.set(name, value.trim());
+      }
+    } else {
+      for (const part of line.split(';')) {
+        const eq = part.indexOf('=');
+        if (eq > 0) pairs.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+      }
+    }
+  }
+
+  return [...pairs].map(([name, value]) => `${name}=${value}`).join('; ');
 }
 
 /**
- * Implementación usando play-dl (búsqueda/metadatos) + ytdl-core (streaming)
- * Soporta: YouTube, YouTube Music, Spotify (metadatos), SoundCloud
+ * ytdl-core usa las cookies en metadatos y streaming, pero nunca en las búsquedas.
+ * Este `fetch` se las añade a las búsquedas y, si YouTube las rechaza, repite sin ellas.
  */
-export class YTMusicService implements IMusicService {
-  private initialized = false;
-  private ytdl = new Ytdl();
+function withSearchCookie(cookie: string, baseFetch: typeof fetch): typeof fetch {
+  const sapisid = /(?:^|; )(?:SAPISID|__Secure-3PAPISID)=([^;]+)/.exec(cookie)?.[1];
 
-  async initialize(): Promise<void> {
-    if (this.initialized) return;
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.pathname !== '/youtubei/v1/search' || !sapisid) return baseFetch(input, init);
 
-    const config = getConfig();
+    const timestamp = Math.round(Date.now() / 1000);
+    const hash = createHash('sha1').update(`${timestamp} ${sapisid} ${url.origin}`).digest('hex');
+    const headers = new Headers(init?.headers);
+    headers.set('Cookie', cookie);
+    headers.set('Authorization', `SAPISIDHASH ${timestamp}_${hash}`);
+    headers.set('X-Origin', url.origin);
+    headers.set('X-Goog-AuthUser', '0');
 
-    let cookieString = config.YTMUSIC_COOKIES;
+    const response = await baseFetch(input, { ...init, headers });
+    if (response.status !== 401 && response.status !== 403) return response;
 
-    if (!cookieString && config.YTMUSIC_COOKIES_FILE) {
-      try {
-        const filePath = resolve(config.YTMUSIC_COOKIES_FILE);
-        cookieString = readFileSync(filePath, 'utf-8');
-        console.log('[YTMusicService] Cookies cargadas desde archivo:', filePath);
-      } catch (error) {
-        console.error('[YTMusicService] Error leyendo archivo de cookies:', error);
-      }
-    }
-
-    // Parsear cookies (soporta formato Netscape y estándar)
-    if (cookieString) {
-      cookieString = this.parseCookies(cookieString);
-
-      playdl.setToken({
-        youtube: { cookie: cookieString },
-      });
-      console.log('[YTMusicService] Cookies aplicadas (longitud:', cookieString.length, ')');
-    }
-
-    try {
-      // play-dl API cambió, ffmpeg ya no es método público
-      // Solo verificar que está disponible
-      const ffmpeg = await (playdl as any).ffmpeg?.();
-      if (!ffmpeg) {
-        console.warn('[YTMusicService] FFmpeg no encontrado, usando ffmpeg-static');
-      }
-    } catch {
-      console.warn('[YTMusicService] Error verificando FFmpeg');
-    }
-
-    this.initialized = true;
-    console.log('[YTMusicService] Inicializado correctamente (play-dl + ytdl-core)');
-  }
-
-  async search(options: SearchOptions): Promise<SearchResult> {
-    await this.initialize();
-
-    const { query, limit = 10, requestedBy } = options;
-    const results: QueueTrack[] = [];
-
-    try {
-      // play-dl search funciona mejor sin source parameter (auto-detecta)
-      const searchResults = await (playdl as any).search(query, {
-        limit: Math.min(limit, 20),
-      }) as PlayDLSearchResult[];
-
-      for (const item of searchResults) {
-        if (item.type !== 'video') continue;
-
-        try {
-          const track = this.mapToTrack(item as unknown as PlayDLVideoDetails, requestedBy);
-          if (track) results.push(track);
-        } catch (itemError) {
-          // Skip bad items silently
-          console.debug('[YTMusicService] Item inválido omitido:', itemError);
-        }
-      }
-
-      const playlistInfo = searchResults.find(item => item.type === 'playlist') as PlayDLPlaylist | undefined;
-
-      return {
-        tracks: results,
-        playlist: playlistInfo ? {
-          title: playlistInfo.title,
-          url: playlistInfo.url,
-          trackCount: playlistInfo.total_items ?? results.length,
-        } : undefined,
-      };
-    } catch (error) {
-      console.error('[YTMusicService] Error en búsqueda:', error);
-      throw new Error(`Error al buscar: ${error instanceof Error ? error.message : 'Desconocido'}`);
-    }
-  }
-
-  async resolveTrack(url: string, requestedBy: string): Promise<QueueTrack | null> {
-    await this.initialize();
-
-    try {
-      const info = await (playdl as any).video_info(url) as PlayDLVideo;
-      if (!info?.video_details) return null;
-
-      return this.mapToTrack(info.video_details, requestedBy);
-    } catch (error) {
-      console.error('[YTMusicService] Error resolviendo URL:', error);
-      return null;
-    }
-  }
-
-  async getStream(track: QueueTrack): Promise<{ stream: Readable; streamInfo: PlayDLVideoDetails }> {
-    await this.initialize();
-
-    try {
-      const videoId = this.extractVideoId(track.url) || track.raw?.videoId as string;
-      if (!videoId) {
-        throw new Error('No se pudo obtener videoId para el stream');
-      }
-
-      const url = `https://www.youtube.com/watch?v=${videoId}`;
-
-      // Usar ytdl-core para streaming (play-dl tiene bug con formatos DASH de audio)
-      const stream = this.ytdl.download(url, {
-        quality: 'highestaudio',
-        filter: { hasAudio: true, hasVideo: false },
-      }) as Readable;
-
-      // Obtener info del video usando play-dl (para metadatos consistentes)
-      const info = await (playdl as any).video_info(url) as PlayDLVideo;
-      if (!info?.video_details) throw new Error('No se pudo obtener info del video');
-
-      return { stream, streamInfo: info.video_details };
-    } catch (error) {
-      console.error('[YTMusicService] Error obteniendo stream:', error);
-      throw new Error(`Error al obtener stream de audio: ${error instanceof Error ? error.message : 'Desconocido'}`);
-    }
-  }
-
-  extractVideoId(url: string): string | null {
-    const patterns = [
-      /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/live\/)([a-zA-Z0-9_-]{11})/,
-      /music\.youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/,
-      /youtube\.com\/playlist\?.*[&?]v=([a-zA-Z0-9_-]{11})/,
-    ];
-
-    for (const pattern of patterns) {
-      const match = url.match(pattern);
-      if (match?.[1]) return match[1];
-    }
-
-    if (/^[a-zA-Z0-9_-]{11}$/.test(url)) return url;
-
-    return null;
-  }
-
-  isYTMusicUrl(url: string): boolean {
-    return url.includes('music.youtube.com');
-  }
-
-  /**
-   * Parsea cookies en formato Netscape (tab-separated) o estándar (name=value; ...)
-   */
-  private parseCookies(cookieString: string): string {
-    const lines = cookieString.split('\n');
-    const cookies: string[] = [];
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-
-      // Formato Netscape: domain	flag	path	secure	expiration	name	value
-      if (trimmed.includes('\t')) {
-        const parts = trimmed.split('\t');
-        if (parts.length >= 7) {
-          const name = parts[5];
-          const value = parts[6];
-          if (name && value) {
-            cookies.push(`${name}=${value}`);
-          }
-        }
-      }
-      // Formato estándar: name=value; name=value
-      else if (trimmed.includes('=')) {
-        // Ya viene en formato correcto, solo agregar
-        const pairs = trimmed.split(';');
-        for (const pair of pairs) {
-          const p = pair.trim();
-          if (p && p.includes('=')) {
-            cookies.push(p);
-          }
-        }
-      }
-    }
-
-    return cookies.join('; ');
-  }
-
-  private mapToTrack(item: PlayDLVideoDetails, requestedBy: string): QueueTrack | null {
-    if (!item) return null;
-
-    const video = item;
-    const source: TrackSource = this.isYTMusicUrl(video.url) ? 'youtube_music' : 'youtube';
-
-    return createTrack({
-      title: video.title ?? 'Título desconocido',
-      author: video.channel?.name ?? 'Artista desconocido',
-      duration: video.durationInSec ?? 0,
-      thumbnail: video.thumbnail?.url,
-      url: video.url,
-      source,
-      requestedBy,
-      requestedAt: Date.now(),
-      raw: {
-        videoId: video.id,
-        channelId: video.channel?.id,
-        viewCount: video.views,
-        uploadDate: video.uploadedAt,
-        isLive: video.live,
-      },
-    });
-  }
+    console.warn('[MusicService] YouTube rechazó las cookies en la búsqueda; puede que hayan caducado');
+    return baseFetch(input, init);
+  };
 }
 
-export const ytMusicService = new YTMusicService();
+function isWebmOpus(format: Pick<VideoFormat, 'hasAudio' | 'hasVideo' | 'isLive' | 'container' | 'audioCodec'>): boolean {
+  return format.hasAudio && !format.hasVideo && !format.isLive && format.container === 'webm' && format.audioCodec === 'opus';
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+interface VideoData {
+  id: string;
+  title: string;
+  author: { name?: string };
+  lengthSeconds: number | undefined;
+  thumbnails: readonly { url: string }[];
+  isLive: boolean;
+}
+
+function toTrack(video: VideoData, source: 'youtube' | 'youtube_music', requestedBy: string): QueueTrack {
+  const host = source === 'youtube_music' ? 'music.youtube.com' : 'www.youtube.com';
+  return createTrack({
+    title: video.title,
+    author: video.author.name ?? 'Artista desconocido',
+    duration: video.lengthSeconds ?? 0,
+    thumbnail: video.thumbnails.at(-1)?.url,
+    url: `https://${host}/watch?v=${video.id}`,
+    source,
+    requestedBy,
+    requestedAt: Date.now(),
+    raw: { videoId: video.id, isLive: video.isLive },
+  });
+}

@@ -1,14 +1,15 @@
 // ===== COMANDO /play =====
 import { SlashCommandBuilder, ChatInputCommandInteraction, AutocompleteInteraction, GuildMember, EmbedBuilder } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
-import { YTMusicService } from '@/services/YTMusicService.js';
+import type { QueueTrack } from '@/types';
+import type { IMusicService } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
-import { validateSearchOptions, detectSource, sanitizeSearchQuery, isValidUrl } from '@/utils/validators.js';
+import { validateSearchOptions, sanitizeSearchQuery, isYouTubeUrl } from '@/utils/validators.js';
 import { formatDuration, truncate } from '@/utils/format.js';
 
 interface PlayCommandDeps {
-  musicService: YTMusicService;
+  musicService: IMusicService;
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
@@ -21,11 +22,11 @@ export function injectPlayDeps(d: PlayCommandDeps): void {
 
 const data = new SlashCommandBuilder()
   .setName('play')
-  .setDescription('Reproduce una canción o playlist de YouTube/YouTube Music')
+  .setDescription('Reproduce una canción de YouTube/YouTube Music')
   .addStringOption(option =>
     option
       .setName('query')
-      .setDescription('Nombre de la canción, URL de YouTube/YT Music/Spotify, o términos de búsqueda')
+      .setDescription('Nombre de la canción o URL de un video de YouTube/YT Music')
       .setRequired(true)
       .setAutocomplete(true)
   )
@@ -44,13 +45,9 @@ async function autocomplete(interaction: AutocompleteInteraction): Promise<void>
   if (query.length < 2) return;
 
   try {
-    const results = await deps.musicService.search({
-      query: sanitizeSearchQuery(query),
-      limit: 5,
-      requestedBy: interaction.user.id,
-    });
+    const tracks = await deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 5);
 
-    const choices = results.tracks.slice(0, 25).map(track => ({
+    const choices = tracks.slice(0, 25).map(track => ({
       name: truncate(`${track.title} - ${track.author}`, 100),
       value: track.url,
     }));
@@ -91,10 +88,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     const guildId = interaction.guildId!;
     const state = deps.queueManager.getState(guildId);
 
-    // IMPORTANTE: Establecer canal de voz ANTES de reproducir
+    // Solo se anota el canal: la conexión real la hace el reproductor
     if (!state.voiceState.connected) {
-      state.updateVoiceState({ channelId: voiceChannel.id, connected: true });
-      await deps.musicPlayer.play(interaction.guild!);
+      state.updateVoiceState({ channelId: voiceChannel.id });
     } else if (state.voiceState.channelId !== voiceChannel.id) {
       await interaction.editReply({
         content: '❌ Ya estoy en otro canal de voz. Únete a mi canal o usa `/stop` para que me vaya.',
@@ -104,98 +100,48 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
 
     state.setTextChannelId(interaction.channelId);
 
-    let tracks: Awaited<ReturnType<typeof deps.musicService.search>>['tracks'] = [];
-    let isPlaylist = false;
+    let track: QueueTrack | undefined;
 
-    if (isValidUrl(query)) {
-      const source = detectSource(query);
-
-      if (source === 'youtube' || source === 'youtube_music') {
-        try {
-          const result = await deps.musicService.search({
-            query,
-            limit: 50,
-            requestedBy: interaction.user.id,
-          });
-          tracks = result.tracks;
-          isPlaylist = !!result.playlist;
-        } catch {
-          const track = await deps.musicService.resolveTrack(query, interaction.user.id);
-          if (track) tracks = [track];
-        }
-      } else if (source === 'spotify') {
-        const result = await deps.musicService.search({
-          query,
-          limit: 50,
-          requestedBy: interaction.user.id,
-        });
-        tracks = result.tracks;
-        isPlaylist = !!result.playlist;
-      } else {
-        const validation = validateSearchOptions({ query, limit: 10 });
-        if (!validation.valid) {
-          await interaction.editReply({ content: `❌ ${validation.error}` });
-          return;
-        }
-        const result = await deps.musicService.search({
-          query: sanitizeSearchQuery(query),
-          limit: 10,
-          requestedBy: interaction.user.id,
-        });
-        tracks = result.tracks;
+    if (/^https?:\/\//i.test(query)) {
+      if (!isYouTubeUrl(query)) {
+        await interaction.editReply({ content: '❌ Solo se admiten URL de YouTube y YouTube Music.' });
+        return;
       }
+      track = await deps.musicService.resolveTrack(query, interaction.user.id);
     } else {
-      const validation = validateSearchOptions({ query, limit: 10 });
+      const validation = validateSearchOptions({ query });
       if (!validation.valid) {
         await interaction.editReply({ content: `❌ ${validation.error}` });
         return;
       }
-
-      const result = await deps.musicService.search({
-        query: sanitizeSearchQuery(query),
-        limit: 10,
-        requestedBy: interaction.user.id,
-      });
-      tracks = result.tracks;
+      [track] = await deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 1);
     }
 
-    if (tracks.length === 0) {
+    if (!track) {
       await interaction.editReply({ content: '❌ No se encontraron resultados.' });
       return;
     }
 
-    let added = 0;
-    if (playNext && state.queue.isPlaying) {
-      added = state.queue.insertNext(tracks);
-    } else {
-      added = state.queue.addTracks(tracks);
+    const added = playNext && state.queue.isPlaying
+      ? state.queue.insertNext(track)
+      : state.queue.addTracks(track);
+
+    if (added === 0) {
+      await interaction.editReply({ content: '❌ La cola está llena.' });
+      return;
     }
 
     const embed = new EmbedBuilder()
       .setColor(0x1DB954)
+      .setTitle(playNext ? '⏭️ Añadida como siguiente' : '✅ Añadida a la cola')
+      .setDescription(`**[${track.title}](${track.url})**\n${track.author}`)
+      .addFields(
+        { name: '⏱️ Duración', value: formatDuration(track.duration * 1000), inline: true },
+        { name: '📋 Posición', value: playNext ? 'Siguiente' : `${state.queue.length}`, inline: true },
+        { name: '👤 Pedida por', value: `<@${interaction.user.id}>`, inline: true }
+      )
+      .setThumbnail(track.thumbnail ?? null)
       .setTimestamp();
-
-    if (isPlaylist || tracks.length > 1) {
-      embed
-        .setTitle('📋 Playlist añadida a la cola')
-        .setDescription(`**${tracks[0].title}** (y ${tracks.length - 1} más)`)
-        .addFields(
-          { name: '🎵 Pistas añadidas', value: `${added}`, inline: true },
-          { name: '📋 Posición en cola', value: `${state.queue.length - added + 1}`, inline: true },
-          { name: '⏱️ Duración total', value: formatDuration(tracks.reduce((a, b) => a + b.duration, 0) * 1000), inline: true }
-        );
-    } else {
-      const track = tracks[0];
-      embed
-        .setTitle(playNext ? '⏭️ Añadida como siguiente' : '✅ Añadida a la cola')
-        .setDescription(`**[${track.title}](${track.url})**\n${track.author}`)
-        .addFields(
-          { name: '⏱️ Duración', value: formatDuration(track.duration * 1000), inline: true },
-          { name: '📋 Posición', value: playNext ? 'Siguiente' : `${state.queue.length}`, inline: true },
-          { name: '👤 Pedida por', value: `<@${interaction.user.id}>`, inline: true }
-        )
-        .setThumbnail(track.thumbnail ?? null);
-    }
 
     await interaction.editReply({ embeds: [embed] });
 

@@ -35,7 +35,10 @@ const client = new Client({
 });
 
 // ===== SERVICIOS =====
-const musicService = new YTMusicService();
+const musicService = new YTMusicService({
+  cookies: config.YTMUSIC_COOKIES,
+  cookiesFile: config.YTMUSIC_COOKIES_FILE,
+});
 
 const queueManager = new QueueManager({
   maxQueueSize: config.MAX_QUEUE_SIZE,

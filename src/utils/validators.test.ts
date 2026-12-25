@@ -1,6 +1,6 @@
 // ===== PRUEBAS: VALIDADORES =====
 import { describe, it, expect } from 'vitest';
-import { validateVolumeInput, isValidSnowflake } from '@/utils/validators.js';
+import { validateVolumeInput, isValidSnowflake, sanitizeSearchQuery } from '@/utils/validators.js';
 
 describe('validateVolumeInput', () => {
   it('acepta un volumen dentro de rango, en texto o número', () => {
@@ -27,5 +27,11 @@ describe('isValidSnowflake', () => {
   it('rechaza textos y longitudes incorrectas', () => {
     expect(isValidSnowflake('1234')).toBe(false);
     expect(isValidSnowflake('abc')).toBe(false);
+  });
+});
+
+describe('sanitizeSearchQuery', () => {
+  it('conserva & y #, que forman parte de nombres de artistas y canciones', () => {
+    expect(sanitizeSearchQuery('  Simon & Garfunkel #1 ')).toBe('Simon & Garfunkel #1');
   });
 });

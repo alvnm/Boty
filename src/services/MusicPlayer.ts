@@ -9,7 +9,7 @@ import { Guild, TextChannel } from 'discord.js';
 import type { QueueTrack, PlayerEvent } from '@/types';
 import { QueueManager } from './QueueManager.js';
 import { VoiceConnectionManager } from './VoiceConnectionManager.js';
-import { YTMusicService, type IMusicService } from './YTMusicService.js';
+import { toMusicError, YTMusicService, type IMusicService } from './YTMusicService.js';
 import { formatDuration } from '@/utils/format.js';
 
 export interface MusicPlayerOptions {
@@ -105,26 +105,35 @@ export class MusicPlayer {
 
     if (this.destroying.has(guildId)) return;
 
+    // Primero la conexión: si falla, no es culpa de la canción y no se abre su audio
+    let player = this.voiceManager.getPlayer(guildId);
+    if (!player) {
+      try {
+        if (!state.voiceState.channelId) {
+          throw new Error('No hay canal de voz para reproducir');
+        }
+        player = await this.voiceManager.connect(guild, state.voiceState.channelId);
+      } catch (error) {
+        console.error(`[MusicPlayer] Error conectando a voz en guild ${guildId}:`, error);
+        this.emitError(guildId, error as Error, trackToPlay);
+        await this.notify(guildId, { content: `❌ ${(error as Error).message}` });
+        return;
+      }
+    }
+
     try {
-      const { stream, streamInfo } = await this.musicService.getStream(trackToPlay);
+      const { stream, format } = await this.musicService.openAudio(trackToPlay);
 
       const resource = createAudioResource(stream, {
-        inputType: StreamType.WebmOpus,
-        metadata: { track: trackToPlay, streamInfo },
+        // Sin FFmpeg solo se puede leer WebM/Opus
+        inputType: format === 'webm-opus' ? StreamType.WebmOpus : StreamType.Arbitrary,
+        metadata: { track: trackToPlay },
         inlineVolume: true,
       });
 
       resource.volume?.setVolume(state.queue.volume);
 
       this.currentResources.set(guildId, resource);
-
-      let player = this.voiceManager.getPlayer(guildId);
-      if (!player) {
-        if (!state.voiceState.channelId) {
-          throw new Error('No hay canal de voz para reproducir');
-        }
-        player = await this.voiceManager.connect(guild, state.voiceState.channelId);
-      }
 
       player.play(resource);
       state.setPlaybackState('playing');
@@ -143,7 +152,7 @@ export class MusicPlayer {
       };
       this.emitTrackStart(event);
 
-      await this.sendNowPlaying(guildId, trackToPlay, streamInfo);
+      await this.sendNowPlaying(guildId, trackToPlay);
 
       this.setupTrackEndListener(guildId, player, trackToPlay);
 
@@ -288,11 +297,23 @@ export class MusicPlayer {
   }
 
   private async handleTrackError(guildId: string, track: QueueTrack | undefined, error: Error): Promise<void> {
-    this.emitError(guildId, error, track);
-    console.error(`[MusicPlayer] Error en pista guild ${guildId}:`, error);
+    const musicError = toMusicError(error);
+    this.emitError(guildId, musicError, track);
+    console.error(`[MusicPlayer] Error (${musicError.category}) en pista guild ${guildId}:`, error);
+    if (musicError.category === 'cookies') {
+      console.warn('[MusicPlayer] Las cookies parecen caducadas: exporta unas nuevas');
+    }
+    const title = track ? ` **${track.title}**` : '';
+    await this.notify(guildId, { content: `❌ No se pudo reproducir${title}: ${musicError.message}` });
   }
 
-  private async sendNowPlaying(guildId: string, track: QueueTrack, streamInfo: unknown): Promise<void> {
+  private async sendNowPlaying(guildId: string, track: QueueTrack): Promise<void> {
+    const state = this.queueManager.getState(guildId);
+    await this.notify(guildId, { embeds: [this.buildNowPlayingEmbed(track, state.queue)] });
+  }
+
+  /** Envía un mensaje al canal de texto del servidor, si se conoce */
+  private async notify(guildId: string, message: { content?: string; embeds?: object[] }): Promise<void> {
     const state = this.queueManager.getState(guildId);
     const channelId = state.textChannelId ?? this.defaultNotifyChannel(guildId);
 
@@ -302,10 +323,9 @@ export class MusicPlayer {
       const channel = await this.getChannel(channelId);
       if (!channel?.isTextBased()) return;
 
-      const embed = this.buildNowPlayingEmbed(track, state.queue);
-      await channel.send({ embeds: [embed] });
+      await channel.send(message);
     } catch (error) {
-      console.debug(`[MusicPlayer] No se pudo enviar now-playing guild ${guildId}:`, error);
+      console.debug(`[MusicPlayer] No se pudo enviar el mensaje en guild ${guildId}:`, error);
     }
   }
 

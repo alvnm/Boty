@@ -76,7 +76,7 @@ export function isValidSnowflake(id: string): boolean {
 export function sanitizeSearchQuery(query: string): string {
   return query
     .trim()
-    .replace(/[<>@#&{}]/g, '') // Caracteres que pueden causar problemas en Discord
+    .replace(/[<>@{}]/g, '') // Caracteres que pueden causar problemas en Discord; & y # se conservan
     .slice(0, 200); // Límite razonable
 }
 
