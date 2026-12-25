@@ -2,7 +2,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
-import { formatDuration, formatQueueTracks, formatNumber } from '@/utils/format.js';
+import { formatDuration, formatQueueTracks } from '@/utils/format.js';
 
 interface QueueCommandDeps {
   queueManager: QueueManager;

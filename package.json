@@ -2,14 +2,16 @@
   "name": "boty",
   "version": "1.0.0",
   "description": "Bot de música para Discord con integración YouTube Music",
-  "main": "dist/index.js",
+  "main": "src/index.ts",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "lint": "eslint src --ext .ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/index.ts",
+    "lint": "eslint .",
     "format": "prettier --write src",
+    "test": "vitest run",
     "deploy:commands": "tsx src/commands/deploy.ts",
     "clean": "rm -rf dist"
   },
@@ -30,18 +32,20 @@
     "dotenv": "^16.4.5",
     "ffmpeg-static": "^5.2.0",
     "play-dl": "^1.9.7",
+    "tsx": "^4.19.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@typescript-eslint/eslint-plugin": "^8.5.0",
     "@typescript-eslint/parser": "^8.5.0",
     "eslint": "^9.10.0",
     "prettier": "^3.3.3",
-    "tsx": "^4.19.1",
-    "typescript": "^5.6.2"
+    "typescript": "^5.6.2",
+    "vitest": "^5.1.2"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "^22.22.2 || >=24.15.0"
   },
   "allowScripts": {
     "ffmpeg-static@5.3.0": true,

@@ -6,7 +6,7 @@ import {
   AudioPlayer,
 } from '@discordjs/voice';
 import { Guild, TextChannel } from 'discord.js';
-import type { QueueTrack, PlayerEvent, TrackSource } from '@/types';
+import type { QueueTrack, PlayerEvent } from '@/types';
 import { QueueManager } from './QueueManager.js';
 import { VoiceConnectionManager } from './VoiceConnectionManager.js';
 import { YTMusicService, type IMusicService } from './YTMusicService.js';

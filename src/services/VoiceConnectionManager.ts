@@ -10,7 +10,6 @@ import {
   DiscordGatewayAdapterCreator,
 } from '@discordjs/voice';
 import { Guild } from 'discord.js';
-import type { VoiceState } from '@/types';
 import { QueueManager } from './QueueManager.js';
 
 export interface VoiceConnectionOptions {

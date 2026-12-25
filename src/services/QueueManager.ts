@@ -1,6 +1,6 @@
 // ===== GESTOR DE COLAS POR SERVIDOR =====
 import { GuildState } from '@/structures/GuildState.js';
-import type { GuildSettings, LoopMode, QueueTrack } from '@/types';
+import type { LoopMode } from '@/types';
 import { getConfig } from '@/config/index.js';
 
 export interface QueueManagerOptions {

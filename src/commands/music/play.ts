@@ -5,7 +5,7 @@ import { YTMusicService } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { validateSearchOptions, detectSource, sanitizeSearchQuery, isValidUrl } from '@/utils/validators.js';
-import { formatDuration, formatNumber, truncate } from '@/utils/format.js';
+import { formatDuration, truncate } from '@/utils/format.js';
 
 interface PlayCommandDeps {
   musicService: YTMusicService;

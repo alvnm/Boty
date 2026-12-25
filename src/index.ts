@@ -16,7 +16,7 @@ import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { YTMusicService } from '@/services/YTMusicService.js';
 import { readyEvent } from '@/events/ready.js';
 import { interactionCreateEvent } from '@/events/interactionCreate.js';
-import { voiceStateUpdateEvent, injectVoiceStateDeps } from '@/events/voiceStateUpdate.js';
+import { injectVoiceStateDeps } from '@/events/voiceStateUpdate.js';
 import { errorEvent, warnEvent, debugEvent } from '@/events/error.js';
 
 // ===== CARGA DE CONFIGURACIÓN =====
