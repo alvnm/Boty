@@ -12,7 +12,7 @@ import type { Queue } from '@/structures/Queue.js';
 import type { QueueManager } from './QueueManager.js';
 import type { VoiceConnectionManager } from './VoiceConnectionManager.js';
 import { Presence, type Activity } from './Presence.js';
-import { toMusicError, type IMusicService, type TrackAudio } from './YTMusicService.js';
+import { MusicError, toMusicError, type IMusicService, type TrackAudio } from './YTMusicService.js';
 import { formatTrackDuration } from '@/utils/format.js';
 
 export interface MusicPlayerOptions {
@@ -375,6 +375,12 @@ export class MusicPlayer {
     };
     const onIdle = () => {
       if (session.playback !== playback) return;
+      // El reproductor también queda en reposo si el audio llega vacío o tras un parón largo
+      const failure = playbackFailure(resource);
+      if (failure) {
+        void this.fail(guildId, session, playback, track, new MusicError('temporal', undefined, failure));
+        return;
+      }
       this.release(session);
       session.failures = 0;
       state.queue.advance('finished');
@@ -615,6 +621,18 @@ export class MusicPlayer {
       timestamp: new Date().toISOString(),
     };
   }
+}
+
+/**
+ * Por qué un audio que dejó de sonar no cuenta como terminado; `undefined` si terminó bien.
+ * No se compara con la duración anunciada, que es aproximada.
+ */
+function playbackFailure({ playbackDuration, playStream }: AudioResource): string | undefined {
+  // Solo cuenta datos reales, no el silencio de relleno: una canción muy corta ya suma
+  if (playbackDuration === 0) return 'El audio llegó vacío.';
+  // Al rendirse por falta de datos, el reproductor destruye el stream sin que haya llegado a su fin
+  if (!playStream.readableEnded) return 'El audio se cortó antes de acabar.';
+  return undefined;
 }
 
 /** Ejecuta un paso y deja en el log cuánto ha tardado */

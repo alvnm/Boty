@@ -62,8 +62,10 @@ class FakePlayer extends EventEmitter {
     this.state.status = 'playing';
     return true;
   }
-  /** La canción llega a su fin */
+  /** La canción llega a su fin: ha sonado y su stream se ha leído entero */
   end() {
+    this.resource!.playbackDuration ||= 20;
+    Object.defineProperty(this.resource!.playStream, 'readableEnded', { value: true });
     this.stop();
   }
   fail(error: Error) {

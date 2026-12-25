@@ -15,6 +15,12 @@ import { QueueManager } from './QueueManager.js';
 import { watchCloseCodes } from './voiceCloseCode.js';
 import type { PlaybackState } from '@/types';
 
+/**
+ * Tramas de 20 ms seguidas sin datos que se aguantan (unos 5 s) antes de cortar el audio.
+ * El final normal no las espera: se nota en que el stream se cierra.
+ */
+const MAX_MISSED_FRAMES = 250;
+
 export interface VoiceConnectionOptions {
   connectTimeout?: number;
   /** Margen para que un corte se recupere antes de dar la conexión por perdida */
@@ -122,7 +128,7 @@ export class VoiceConnectionManager {
       throw new Error('La conexión de voz se canceló');
     }
 
-    const player = createAudioPlayer();
+    const player = createAudioPlayer({ behaviors: { maxMissedFrames: MAX_MISSED_FRAMES } });
     connection.subscribe(player);
 
     this.players.set(guildId, player);

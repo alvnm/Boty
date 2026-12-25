@@ -3,7 +3,13 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createAudioPlayer, joinVoiceChannel, type AudioPlayer, type VoiceConnection } from '@discordjs/voice';
+import {
+  createAudioPlayer,
+  joinVoiceChannel,
+  type AudioPlayer,
+  type AudioResource,
+  type VoiceConnection,
+} from '@discordjs/voice';
 import type { ChatInputCommandInteraction, Client, Guild, TextChannel } from 'discord.js';
 import { voiceStateUpdateEvent, injectVoiceStateDeps, channelHasListeners } from '@/events/voiceStateUpdate.js';
 import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
@@ -472,7 +478,17 @@ describe('presencia e inactividad', () => {
       this.state = { status };
       this.emit(status);
     }
-    play() { this.move('playing'); }
+    resource?: AudioResource;
+    play(resource: AudioResource) {
+      this.resource = resource;
+      this.move('playing');
+    }
+    /** La canción llega a su fin: ha sonado y su stream se ha leído entero */
+    end() {
+      this.resource!.playbackDuration ||= 20;
+      Object.defineProperty(this.resource!.playStream, 'readableEnded', { value: true });
+      this.move('idle');
+    }
     stop() {
       if (this.state.status === 'idle') return false;
       this.move('idle');
@@ -568,9 +584,9 @@ describe('presencia e inactividad', () => {
   it('al acabarse la cola sale a los 5 minutos', async () => {
     const { start, open, player } = room();
     await start();
-    player.move('idle');
+    player.end();
     await wait(0);
-    player.move('idle');
+    player.end();
     await wait(0);
 
     await wait(5 * MINUTE - 1);
