@@ -26,6 +26,24 @@ export interface VoiceConnectionOptions {
 }
 
 /**
+ * Espera a que la conexión vuelva a estar lista, hasta que se aborte `signal`.
+ * A diferencia de `entersState`, un `error` de la conexión (p. ej. de red) no corta la espera.
+ */
+function waitForReady(connection: VoiceConnection, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    const finish = (ready: boolean) => {
+      connection.off(VoiceConnectionStatus.Ready, onReady);
+      signal.removeEventListener('abort', onAbort);
+      resolve(ready);
+    };
+    const onReady = () => finish(true);
+    const onAbort = () => finish(false);
+    connection.once(VoiceConnectionStatus.Ready, onReady);
+    signal.addEventListener('abort', onAbort);
+  });
+}
+
+/**
  * Maneja conexiones de voz, recuperación ante cortes y ciclo de vida del AudioPlayer
  */
 export class VoiceConnectionManager {
@@ -233,16 +251,10 @@ export class VoiceConnectionManager {
       }
     }, this.options.rejoinDelay);
 
-    let recovered = false;
-    try {
-      await entersState(connection, VoiceConnectionStatus.Ready, recovery.signal);
-      recovered = true;
-    } catch {
-      // Venció el margen, o `disconnect` canceló la espera
-    } finally {
-      clearTimeout(deadline);
-      clearInterval(rejoin);
-    }
+    // `false` si venció el margen o `disconnect` canceló la espera
+    const recovered = await waitForReady(connection, recovery.signal);
+    clearTimeout(deadline);
+    clearInterval(rejoin);
 
     // Cancelada por `disconnect`: ya no hay sesión que atender
     if (this.recoveries.get(guildId) !== recovery) return;

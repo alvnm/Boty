@@ -163,6 +163,85 @@ describe('corte de la conexión de voz', () => {
     expect(messages).toEqual([]);
   });
 
+  /** Como un fallo de red de la conexión real: emite `error` y sigue intentando */
+  const networkError = (connection: EventEmitter) => connection.emit('error', new Error('ECONNREFUSED'));
+
+  it('los errores de red durante el corte no cierran la sesión si vuelve a tiempo', async () => {
+    const { start, connection, state, titles, messages } = setup();
+    await start();
+
+    connection().move('signalling');
+    networkError(connection());
+    await wait(100);
+    networkError(connection());
+    await wait(250);
+    connection().move('ready');
+    await wait(60_000);
+
+    expect(state().voiceState).toMatchObject({ connected: true, channelId: 'voz-A' });
+    expect(state().connecting).toBe(false);
+    expect(titles()).toEqual(['a', 'b']);
+    expect(connection().destroy).not.toHaveBeenCalled();
+    expect(messages).toEqual([]);
+  });
+
+  it('con errores de red y sin volver, cierra al vencer el margen original y avisa una vez', async () => {
+    const { start, connection, titles, messages } = setup();
+    await start();
+
+    connection().move('signalling');
+    for (let i = 0; i < 3; i++) {
+      await wait(6_000);
+      networkError(connection());
+    }
+    await wait(1_999); // 19 999 ms desde el corte
+    expect(titles()).toEqual(['a', 'b']);
+    await wait(1);
+
+    expect(titles()).toEqual([]);
+    expect(connection().destroy).toHaveBeenCalledTimes(1);
+    await wait(60_000);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.content).toContain('conexión de voz');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['/stop', (context: ReturnType<typeof setup>) => context.stop()],
+    ['la expulsión', (context: ReturnType<typeof setup>) => context.voiceUpdate('bot', 'voz-A', null)],
+  ])('tras un error de red, %s cancela la espera al momento', async (_accion, act) => {
+    const context = setup();
+    const { start, connection, titles, messages } = context;
+    await start();
+    connection().move('signalling');
+    networkError(connection());
+    await wait(100);
+
+    await act(context);
+
+    // Sin avanzar el reloj: no queda ni el plazo, ni el reintento, ni quien espere a "lista"
+    expect(vi.getTimerCount()).toBe(0);
+    expect(connection().listenerCount('ready')).toBe(0);
+    expect(connection().destroy).toHaveBeenCalledTimes(1);
+    expect(titles()).toEqual([]);
+    expect(messages).toEqual([]);
+  });
+
+  it('una conexión destruida durante el corte se da por perdida sin dejar nada esperando', async () => {
+    const { start, connection, titles, messages } = setup();
+    await start();
+    connection().move('signalling');
+    networkError(connection());
+
+    connection().move('destroyed');
+    await wait(0);
+
+    expect(titles()).toEqual([]);
+    expect(messages).toHaveLength(1);
+    expect(connection().listenerCount('ready')).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('si no se recupera, limpia la sesión, avisa y no deja temporizadores', async () => {
     const { start, connection, voiceManager, titles, messages } = setup();
     await start();
