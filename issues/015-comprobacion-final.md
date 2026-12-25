@@ -20,6 +20,8 @@ Comprobación manual de la fase 4 y de los criterios de aceptación del PRD.
 ## Blocked by
 
 - Bloqueado por `issues/014-limpieza-final.md`
+- Bloqueado por `issues/017-corte-de-voz-con-error-de-red.md`
+- Bloqueado por `issues/018-canciones-dadas-por-terminadas-antes-de-tiempo.md`
 
 ## User stories addressed
 
