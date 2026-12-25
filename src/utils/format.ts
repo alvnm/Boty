@@ -25,13 +25,6 @@ export function formatTrackDuration(track: { duration: number; raw?: Record<stri
 }
 
 /**
- * Formatea número con separadores de miles
- */
-export function formatNumber(num: number): string {
-  return new Intl.NumberFormat('es-ES').format(num);
-}
-
-/**
  * Trunca texto a longitud máxima con elipsis
  */
 export function truncate(text: string, maxLength: number): string {
@@ -58,15 +51,32 @@ export function createProgressBar(
   return `${filledChar.repeat(filled)}${emptyChar.repeat(empty)}`;
 }
 
+/** Límite de caracteres del valor de un campo de embed en Discord */
+export const EMBED_FIELD_LIMIT = 1024;
+
 /**
- * Formatea un tramo de la cola para un embed; `firstPosition` es el número de la primera
+ * Formatea un tramo de la cola para un embed; `firstPosition` es el número de la primera.
+ * Cada línea tiene un presupuesto fijo para que el campo entero quepa en `EMBED_FIELD_LIMIT`
+ * sin perder ninguna línea: título y autor se recortan dentro de ese presupuesto.
  */
 export function formatQueueTracks(
   tracks: readonly { title: string; author: string; duration: number; url: string; raw?: Record<string, unknown> }[],
   firstPosition: number
 ): string {
+  if (tracks.length === 0) return '';
+
+  const newlines = tracks.length - 1;
+  const lineBudget = Math.floor((EMBED_FIELD_LIMIT - newlines) / tracks.length);
+
   return tracks
-    .map((track, i) =>
-      `${firstPosition + i}. [${formatTrackDuration(track)}] **${truncate(track.title, 50)}** - ${truncate(track.author, 30)}`)
+    .map((track, i) => {
+      const head = `${firstPosition + i}. [${formatTrackDuration(track)}] `;
+      const room = lineBudget - head.length - '****'.length - ' - '.length;
+      const titleMax = Math.min(50, Math.max(1, room - 1));
+      const authorMax = Math.min(30, Math.max(1, room - titleMax));
+      const line = `${head}**${truncate(track.title, titleMax)}** - ${truncate(track.author, authorMax)}`;
+      // Último recurso para números o duraciones absurdos: nunca se pasa del presupuesto
+      return line.length > lineBudget ? line.slice(0, lineBudget) : line;
+    })
     .join('\n');
 }

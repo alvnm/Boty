@@ -3,7 +3,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, Message
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
-import { formatDurationSec, formatTrackDuration, formatNumber, createProgressBar } from '@/utils/format.js';
+import { formatDurationSec, formatTrackDuration, createProgressBar } from '@/utils/format.js';
 
 interface NowPlayingCommandDeps {
   queueManager: QueueManager;
@@ -72,10 +72,8 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     const raw = track.raw;
     const extraFields: { name: string; value: string; inline: boolean }[] = [];
 
+    // Solo lo que la pista trae de verdad: el servicio de música guarda videoId e isLive
     if (raw.videoId) extraFields.push({ name: '🆔 Video ID', value: `\`${raw.videoId}\``, inline: true });
-    if (raw.channelId) extraFields.push({ name: '📺 Canal ID', value: `\`${raw.channelId}\``, inline: true });
-    if (raw.viewCount) extraFields.push({ name: '👁️ Vistas', value: formatNumber(raw.viewCount as number), inline: true });
-    if (raw.uploadDate) extraFields.push({ name: '📅 Subido', value: new Date(raw.uploadDate as string).toLocaleDateString('es-ES'), inline: true });
     if (raw.isLive) extraFields.push({ name: '🔴 En vivo', value: 'Sí', inline: true });
     if (track.source) extraFields.push({ name: '🎵 Fuente', value: track.source, inline: true });
 

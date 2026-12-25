@@ -2,7 +2,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
-import { formatDurationSec, formatTrackDuration, formatQueueTracks } from '@/utils/format.js';
+import { formatDurationSec, formatTrackDuration, formatQueueTracks, truncate } from '@/utils/format.js';
 
 interface QueueCommandDeps {
   queueManager: QueueManager;
@@ -54,7 +54,8 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
 
   embed.addFields({
     name: '▶️ Reproduciendo ahora',
-    value: `**[${current.title}](${current.url})** - ${current.author} \`[${formatTrackDuration(current)}]\``,
+    // Recortado como las pendientes: el campo tiene el mismo límite de 1024 caracteres
+    value: `**[${truncate(current.title, 100)}](${current.url})** - ${truncate(current.author, 50)} \`[${formatTrackDuration(current)}]\``,
     inline: false,
   });
 

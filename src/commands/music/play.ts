@@ -45,7 +45,9 @@ const SUGGESTION_LIMIT = 5;
 
 async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
   const focused = interaction.options.getFocused(true);
-  const query = focused.name === 'query' ? focused.value.trim() : '';
+  // Una URL nunca busca; si no lo es, se limpia y lo que queda vacío tampoco busca
+  const raw = focused.name === 'query' ? focused.value.trim() : '';
+  const query = URL_QUERY.test(raw) ? '' : sanitizeSearchQuery(raw);
 
   // Una sola respuesta por interacción: el resultado se decide antes y se envía al final
   const choices = query.length < 2 || URL_QUERY.test(query)
@@ -63,7 +65,7 @@ async function autocomplete(interaction: AutocompleteInteraction): Promise<void>
 /** Opciones válidas para Discord: nombre y valor de 1 a 100 caracteres */
 async function suggestChoices(query: string, userId: string): Promise<{ name: string; value: string }[]> {
   try {
-    const tracks = await deps.musicService.suggest(sanitizeSearchQuery(query), userId, SUGGESTION_LIMIT);
+    const tracks = await deps.musicService.suggest(query, userId, SUGGESTION_LIMIT);
     return tracks
       .slice(0, 25)
       .map((track) => ({
@@ -77,10 +79,28 @@ async function suggestChoices(query: string, userId: string): Promise<{ name: st
 }
 
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const query = interaction.options.getString('query', true).trim();
+  // Se limpia primero: lo que queda vacío (p. ej. «@@@») no es una búsqueda
+  const raw = interaction.options.getString('query', true).trim();
   const playNext = interaction.options.getBoolean('next') ?? false;
+  const isUrl = URL_QUERY.test(raw);
 
-  // Los rechazos síncronos van antes de confirmar: son efímeros, y la respuesta ya es la confirmación
+  // Los rechazos síncronos van antes de confirmar: son efímeros, y la respuesta ya es la confirmación.
+  // La validación va antes del acceso: no debe poder traer al bot a un canal por nada.
+  // Una URL se usa tal cual; un texto se valida en bruto y después se limpia.
+  const validation = isUrl ? { valid: true } : validateSearchOptions({ query: raw });
+  if (!validation.valid) {
+    await interaction.reply({ content: `❌ ${validation.error}`, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const query = isUrl ? raw : sanitizeSearchQuery(raw);
+  if (query.length === 0) {
+    await interaction.reply({
+      content: '❌ La búsqueda no tiene texto válido. Escribe el nombre de una canción o pega un enlace de YouTube.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
   if (!(await guardVoiceAccess(interaction, deps, { canBring: true }))) return;
 
   // Con acceso concedido, el autor está en un canal de voz
@@ -91,13 +111,6 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
       content: '❌ No tengo permiso para entrar o hablar en tu canal. Pide que me den «Ver canal», «Conectar» y «Hablar».',
       flags: MessageFlags.Ephemeral,
     });
-    return;
-  }
-
-  const isUrl = URL_QUERY.test(query);
-  const validation = isUrl ? { valid: true } : validateSearchOptions({ query });
-  if (!validation.valid) {
-    await interaction.reply({ content: `❌ ${validation.error}`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -114,7 +127,7 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
     const result = await deps.musicPlayer.add(interaction.guild!, async () => {
       await confirmed;
       if (isUrl) return deps.musicService.resolveUrl(query, interaction.user.id);
-      const songs = await deps.musicService.search(sanitizeSearchQuery(query), interaction.user.id, 1);
+      const songs = await deps.musicService.search(query, interaction.user.id, 1);
       return songs.slice(0, 1);
     }, { next: playNext });
 

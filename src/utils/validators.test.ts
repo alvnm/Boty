@@ -35,3 +35,9 @@ describe('sanitizeSearchQuery', () => {
     expect(sanitizeSearchQuery('  Simon & Garfunkel #1 ')).toBe('Simon & Garfunkel #1');
   });
 });
+
+describe('sanitizeSearchQuery con solo caracteres quitados', () => {
+  it('devuelve vacío si no queda nada útil', () => {
+    expect(sanitizeSearchQuery(' @@@ <> {} ')).toBe('');
+  });
+});

@@ -178,3 +178,24 @@ describe('/stop', () => {
     expect(queue.isEmpty).toBe(true);
   });
 });
+
+describe('/queue con textos que no caben', () => {
+  it('la cola y la canción actual cumplen el límite de 1024 y siguen mostrando las 10 numeradas', async () => {
+    const { run, queue } = setup(0);
+    const huge = { duration: 99_999 * 3_600 };
+    const longText = (c: string) => ({ title: c.repeat(400), author: c.repeat(400) });
+    queue.add(Array.from({ length: 101 }, (_, i) => createTrack({
+      ...longText('ñ'), duration: huge.duration, source: 'youtube_music',
+      url: `https://music.youtube.com/watch?v=${i}`, requestedBy: 'user-1', requestedAt: 0,
+    })));
+
+    const { field } = await run(queueCommand, 10);
+
+    const upcoming = field('Próximas')!;
+    expect(upcoming.length).toBeLessThanOrEqual(1024);
+    expect(upcoming.split('\n')).toHaveLength(10);
+    expect(upcoming.split('\n')[0]).toMatch(/^91\. /);
+    expect(upcoming.split('\n')[9]).toMatch(/^100\. /);
+    expect(field('Reproduciendo')!.length).toBeLessThanOrEqual(1024);
+  });
+});

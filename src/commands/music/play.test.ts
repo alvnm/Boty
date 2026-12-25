@@ -553,3 +553,74 @@ describe('control de acceso', () => {
     expect(queueManager.getQueue('guild-1').current).not.toBeNull();
   });
 });
+
+describe('texto que queda vacío al limpiarlo', () => {
+  it('/play @@@ se rechaza en efímero sin buscar, sin conectar ni responder en público', async () => {
+    const { play, steps, replies, musicService, voiceManager } = setup();
+
+    await play('@@@');
+
+    expect(steps).toEqual([]);
+    expect(musicService.search).not.toHaveBeenCalled();
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+    expect(replies).toHaveLength(1);
+    expect(replies[0].flags).toBe(MessageFlags.Ephemeral);
+    expect(replies[0].content).toContain('no tiene');
+  });
+
+  it('el autocompletado de @@ responde vacío sin llamar a YouTube', async () => {
+    const suggest = vi.fn(async () => songs(3));
+    injectPlayDeps({ musicService: { suggest } as unknown as IMusicService, queueManager: undefined!, musicPlayer: undefined! });
+    const respond = vi.fn<(choices: unknown) => Promise<void>>(async () => {});
+    const interaction = {
+      options: { getFocused: () => ({ name: 'query', value: '@@' }) },
+      user: { id: 'user-1' },
+      respond,
+    } as unknown as AutocompleteInteraction;
+
+    await playCommand.autocomplete!(interaction);
+
+    expect(respond).toHaveBeenCalledExactlyOnceWith([]);
+    expect(suggest).not.toHaveBeenCalled();
+  });
+});
+
+describe('límites de la entrada', () => {
+  it('una URL de más de 200 caracteres llega a resolveUrl sin cambios', async () => {
+    const { play, musicService } = setup();
+    const longUrl = `https://www.youtube.com/playlist?list=${'A'.repeat(220)}`;
+
+    await play(`  ${longUrl}  `);
+
+    expect(musicService.resolveUrl).toHaveBeenCalledWith(longUrl, 'user-1');
+  });
+
+  it('un texto de 201 caracteres se rechaza en efímero sin buscar ni conectar', async () => {
+    const { play, steps, replies, musicService, voiceManager } = setup();
+
+    await play('a'.repeat(201));
+
+    expect(steps).toEqual([]);
+    expect(musicService.search).not.toHaveBeenCalled();
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+    expect(replies).toHaveLength(1);
+    expect(replies[0].flags).toBe(MessageFlags.Ephemeral);
+    expect(replies[0].content).toContain('demasiado larga');
+  });
+
+  it('una URL de más de 200 caracteres no llama a suggest en el autocompletado', async () => {
+    const suggest = vi.fn(async () => songs(3));
+    injectPlayDeps({ musicService: { suggest } as unknown as IMusicService, queueManager: undefined!, musicPlayer: undefined! });
+    const respond = vi.fn<(choices: unknown) => Promise<void>>(async () => {});
+    const interaction = {
+      options: { getFocused: () => ({ name: 'query', value: `https://youtu.be/${'a'.repeat(250)}` }) },
+      user: { id: 'user-1' },
+      respond,
+    } as unknown as AutocompleteInteraction;
+
+    await playCommand.autocomplete!(interaction);
+
+    expect(respond).toHaveBeenCalledExactlyOnceWith([]);
+    expect(suggest).not.toHaveBeenCalled();
+  });
+});
