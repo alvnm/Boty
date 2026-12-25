@@ -3,24 +3,26 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { joinVoiceChannel, type VoiceConnection } from '@discordjs/voice';
+import { createAudioPlayer, joinVoiceChannel, type AudioPlayer, type VoiceConnection } from '@discordjs/voice';
 import type { ChatInputCommandInteraction, Client, Guild, TextChannel } from 'discord.js';
-import { voiceStateUpdateEvent, injectVoiceStateDeps } from '@/events/voiceStateUpdate.js';
+import { voiceStateUpdateEvent, injectVoiceStateDeps, channelHasListeners } from '@/events/voiceStateUpdate.js';
 import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
-import type { IMusicService } from '@/services/YTMusicService.js';
+import { MusicError, type IMusicService } from '@/services/YTMusicService.js';
 import { createTrack } from '@/structures/Track.js';
 import { stopCommand, injectStopDeps } from '@/commands/music/stop.js';
+import { pauseCommand, injectPauseDeps } from '@/commands/music/pause.js';
 
 vi.mock('@discordjs/voice', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@discordjs/voice')>();
-  return { ...actual, joinVoiceChannel: vi.fn() };
+  return { ...actual, joinVoiceChannel: vi.fn(), createAudioPlayer: vi.fn(actual.createAudioPlayer) };
 });
 
 const GUILD = { id: 'guild-1', voiceAdapterCreator: () => ({}) } as unknown as Guild;
 const WEBSOCKET_CLOSE = 0;
 const ADAPTER_UNAVAILABLE = 1;
+const MINUTE = 60_000;
 
 /** Conexión falsa: cambia de estado como la real, emitiendo `stateChange` y el nombre del estado */
 function fakeConnection() {
@@ -39,6 +41,11 @@ function fakeConnection() {
   return connection;
 }
 
+const song = (title: string) => createTrack({
+  title, author: 'Artista', duration: 100, source: 'youtube_music',
+  url: `https://music.youtube.com/watch?v=${title}`, requestedBy: 'user-1', requestedAt: 0,
+});
+
 function setup() {
   const messages: { content?: string }[] = [];
   const connections: ReturnType<typeof fakeConnection>[] = [];
@@ -51,16 +58,17 @@ function setup() {
     return connection as unknown as VoiceConnection;
   });
 
-  const queueManager = new QueueManager({ onIdleDisconnect: async () => {} });
+  const queueManager = new QueueManager();
   const voiceManager: VoiceConnectionManager = new VoiceConnectionManager(queueManager, {
     onLost: (guildId) => musicPlayer.close(guildId, 'connection-lost'),
   });
+  const openAudio = vi.fn(async () => ({ stream: new PassThrough(), format: 'webm-opus' as const }));
   const musicPlayer: MusicPlayer = new MusicPlayer({
     queueManager,
     voiceManager,
-    musicService: {
-      openAudio: async () => ({ stream: new PassThrough(), format: 'webm-opus' }),
-    } as unknown as IMusicService,
+    musicService: { openAudio } as unknown as IMusicService,
+    hasListeners: (channelId) => channelHasListeners(client, channelId),
+    idleTimeoutMs: 5 * MINUTE,
     getChannel: async () => ({
       isTextBased: () => true,
       send: async (message: { content?: string }) => { messages.push(message); },
@@ -76,10 +84,7 @@ function setup() {
   const start = async () => {
     state().setTextChannelId('texto-1');
     state().updateVoiceState({ channelId: 'voz-A' });
-    await musicPlayer.add(GUILD, async () => ['a', 'b'].map((title) => createTrack({
-      title, author: 'Artista', duration: 100, source: 'youtube_music',
-      url: `https://music.youtube.com/watch?v=${title}`, requestedBy: 'user-1', requestedAt: 0,
-    })));
+    await musicPlayer.add(GUILD, async () => ['a', 'b'].map(song));
     await musicPlayer.play(GUILD);
     messages.length = 0;
   };
@@ -98,7 +103,10 @@ function setup() {
 
   injectVoiceStateDeps({ queueManager, voiceManager, musicPlayer });
   /** Quién queda en cada canal de voz */
-  const listeners: Record<string, { user: { bot: boolean } }[]> = {};
+  const listeners: Record<string, { user: { bot: boolean } }[]> = {
+    'voz-A': [{ user: { bot: true } }, { user: { bot: false } }],
+    'voz-B': [{ user: { bot: false } }],
+  };
   const client = {
     user: { id: 'bot' },
     channels: {
@@ -114,7 +122,7 @@ function setup() {
   const voiceUpdate = (id: string, from: string | null, to: string | null) =>
     voiceStateUpdateEvent.execute(client, { id, channelId: from }, { id, channelId: to, guild: GUILD });
 
-  return { listeners, voiceUpdate, queueManager, voiceManager, musicPlayer, messages, network, state, titles, connection, connections, start, stop };
+  return { openAudio, listeners, voiceUpdate, queueManager, voiceManager, musicPlayer, messages, network, state, titles, connection, connections, start, stop };
 }
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -335,12 +343,18 @@ describe('cambios de voz', () => {
     expect(state().voiceState.connected).toBe(true);
   });
 
-  it('si se va la última persona, cierra la sesión', async () => {
-    const { start, voiceUpdate, listeners, titles, connection } = setup();
+  it('si se va la última persona, cierra la sesión al cabo de 1 minuto', async () => {
+    const { start, voiceUpdate, listeners, titles, connection, messages } = setup();
     await start();
     listeners['voz-A'] = [{ user: { bot: true } }];
 
     await voiceUpdate('user-1', 'voz-A', null);
+    await wait(MINUTE - 1);
+    expect(titles()).toEqual(['a', 'b']);
+    await wait(1);
+
+    expect(messages).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
 
     expect(titles()).toEqual([]);
     expect(connection().destroy).toHaveBeenCalled();
@@ -367,5 +381,252 @@ describe('cambios de voz', () => {
     await voiceUpdate('user-1', 'voz-A', null);
 
     expect(titles()).toEqual(['a']);
+  });
+});
+
+describe('presencia e inactividad', () => {
+  /** Como el AudioPlayer real: emite el nombre del estado al que pasa */
+  class FakePlayer extends EventEmitter {
+    state = { status: 'idle' };
+    move(status: string) {
+      if (this.state.status === status) return;
+      this.state = { status };
+      this.emit(status);
+    }
+    play() { this.move('playing'); }
+    stop() {
+      if (this.state.status === 'idle') return false;
+      this.move('idle');
+      return true;
+    }
+    pause() {
+      if (this.state.status !== 'playing') return false;
+      this.move('paused');
+      return true;
+    }
+    unpause() {
+      if (this.state.status !== 'paused') return false;
+      this.move('playing');
+      return true;
+    }
+  }
+
+  function room() {
+    const context = setup();
+    const player = new FakePlayer();
+    vi.mocked(createAudioPlayer).mockReturnValueOnce(player as unknown as AudioPlayer);
+    const { listeners, voiceUpdate } = context;
+    const leave = (channelId = 'voz-A') => {
+      listeners[channelId] = [{ user: { bot: true } }];
+      return voiceUpdate('user-1', channelId, null);
+    };
+    const comeBack = (channelId = 'voz-A') => {
+      listeners[channelId] = [{ user: { bot: true } }, { user: { bot: false } }];
+      return voiceUpdate('user-1', null, channelId);
+    };
+    /** ¿Sigue la sesión abierta? */
+    const open = () => context.voiceManager.getConnection(GUILD.id) !== undefined;
+    const status = () => player.state.status;
+    return { ...context, player, leave, comeBack, open, status };
+  }
+
+  it('sin nadie pausa y, si vuelven antes de 1 minuto, reanuda y se queda', async () => {
+    const { start, leave, comeBack, open, status, titles } = room();
+    await start();
+
+    await leave();
+    expect(status()).toBe('paused');
+    await wait(MINUTE - 1);
+    await comeBack();
+    await wait(60 * MINUTE);
+
+    expect(status()).toBe('playing');
+    expect(open()).toBe(true);
+    expect(titles()).toEqual(['a', 'b']);
+  });
+
+  it('respeta la pausa puesta por una persona antes de que se fueran todos', async () => {
+    const { start, leave, comeBack, status, musicPlayer } = room();
+    await start();
+    musicPlayer.pause(GUILD.id);
+
+    await leave();
+    await comeBack();
+
+    expect(status()).toBe('paused');
+  });
+
+  it('un /pause sobre la pausa automática la convierte en manual', async () => {
+    const { start, leave, comeBack, status, queueManager, musicPlayer } = room();
+    await start();
+    await leave();
+
+    injectPauseDeps({ queueManager, musicPlayer });
+    await pauseCommand.execute({
+      guildId: GUILD.id,
+      member: { voice: { channel: { id: 'voz-A' } } },
+      reply: async () => {},
+    } as unknown as ChatInputCommandInteraction);
+    await comeBack();
+
+    expect(status()).toBe('paused');
+  });
+
+  it('en pausa sale a los 15 minutos aunque haya gente', async () => {
+    const { start, open, musicPlayer, titles } = room();
+    await start();
+    musicPlayer.pause(GUILD.id);
+
+    await wait(15 * MINUTE - 1);
+    expect(open()).toBe(true);
+    await wait(1);
+
+    expect(open()).toBe(false);
+    expect(titles()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('al acabarse la cola sale a los 5 minutos', async () => {
+    const { start, open, player } = room();
+    await start();
+    player.move('idle');
+    await wait(0);
+    player.move('idle');
+    await wait(0);
+
+    await wait(5 * MINUTE - 1);
+    expect(open()).toBe(true);
+    await wait(1);
+
+    expect(open()).toBe(false);
+  });
+
+  it('la parada por tres fallos cuenta como nada sonando', async () => {
+    const { openAudio, musicPlayer, state, open, titles } = room();
+    openAudio.mockRejectedValue(new MusicError('definitivo'));
+    state().updateVoiceState({ channelId: 'voz-A' });
+    await musicPlayer.add(GUILD, async () => ['a', 'b', 'c', 'd'].map(song));
+    await musicPlayer.play(GUILD);
+    await wait(0);
+    expect(titles()).toEqual(['d']);
+
+    await wait(5 * MINUTE - 1);
+    expect(open()).toBe(true);
+    await wait(1);
+
+    expect(open()).toBe(false);
+  });
+
+  it('una búsqueda en marcha no cuenta como nada sonando', async () => {
+    const { start, open, musicPlayer } = room();
+    await start();
+    musicPlayer.skip(GUILD.id);
+    musicPlayer.skip(GUILD.id);
+    await wait(4 * MINUTE);
+
+    void musicPlayer.add(GUILD, () => new Promise(() => {}));
+    await wait(10 * MINUTE);
+
+    expect(open()).toBe(true);
+  });
+
+  it('mover al bot a un canal sin gente pausa y sale; a uno con gente, reanuda', async () => {
+    const { start, voiceUpdate, listeners, open, status } = room();
+    await start();
+    listeners['voz-C'] = [];
+
+    await voiceUpdate('bot', 'voz-A', 'voz-C');
+    expect(status()).toBe('paused');
+    await wait(MINUTE / 2);
+    await voiceUpdate('bot', 'voz-C', 'voz-B');
+    expect(status()).toBe('playing');
+    await wait(60 * MINUTE);
+    expect(open()).toBe(true);
+
+    await voiceUpdate('bot', 'voz-B', 'voz-C');
+    await wait(MINUTE);
+    expect(open()).toBe(false);
+  });
+
+  it('si el canal se vacía mientras se conecta, empieza en pausa y sale al minuto', async () => {
+    const { network, connection, start, leave, open, status } = room();
+    network.up = false;
+    const starting = start();
+    await wait(0);
+
+    await leave();
+    connection().move('ready');
+    await starting;
+
+    expect(status()).toBe('paused');
+    await wait(MINUTE);
+    expect(open()).toBe(false);
+  });
+
+  it('la canción que se carga con el canal vacío queda en pausa, sin alargar el minuto', async () => {
+    const { start, leave, open, status, musicPlayer } = room();
+    await start();
+    await leave();
+    await wait(MINUTE / 2);
+
+    musicPlayer.skip(GUILD.id);
+    await wait(0);
+
+    expect(status()).toBe('paused');
+    await wait(MINUTE / 2);
+    expect(open()).toBe(false);
+  });
+
+  it('si se van todos durante un corte, pausa al recuperarse y reanuda al volver', async () => {
+    const { start, connection, player, leave, comeBack, status } = room();
+    await start();
+    connection().move('signalling');
+    player.move('autopaused');
+
+    await leave();
+    connection().move('ready');
+    await wait(0);
+    player.move('playing');
+
+    expect(status()).toBe('paused');
+    await comeBack();
+    expect(status()).toBe('playing');
+  });
+
+  it('un corte no cuenta como pausa ni como inactividad', async () => {
+    const { start, connection, player, open, status } = room();
+    await start();
+
+    connection().move('signalling');
+    player.move('autopaused');
+    await wait(10_000);
+    connection().move('ready');
+    player.move('playing');
+    await wait(60 * MINUTE);
+
+    expect(open()).toBe(true);
+    expect(status()).toBe('playing');
+  });
+
+  it('si no se llega a conectar, no corre ningún plazo y la cola se conserva', async () => {
+    const { network, start, titles } = room();
+    network.up = false;
+    const starting = start();
+    await wait(15_000);
+    await starting;
+
+    await wait(60 * MINUTE);
+
+    expect(titles()).toEqual(['a', 'b']);
+  });
+
+  it('el cierre por apagado no deja plazos vivos', async () => {
+    const { start, leave, musicPlayer } = room();
+    await start();
+    await leave();
+
+    await musicPlayer.closeAll('shutdown');
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

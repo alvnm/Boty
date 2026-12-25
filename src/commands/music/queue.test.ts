@@ -19,7 +19,7 @@ function song(n: number, extra: { duration?: number; raw?: Record<string, unknow
 }
 
 function setup(count: number) {
-  const queueManager = new QueueManager({ onIdleDisconnect: async () => {} });
+  const queueManager = new QueueManager();
   const musicPlayer = new MusicPlayer({
     queueManager,
     // Sin conexión posible: aquí solo importa lo que queda en la cola
@@ -29,6 +29,7 @@ function setup(count: number) {
       disconnect: async () => {},
     } as unknown as VoiceConnectionManager,
     musicService: { openAudio: () => new Promise(() => {}) } as unknown as IMusicService,
+    hasListeners: () => true,
     getChannel: async () => null,
   });
   const queue = queueManager.getQueue('guild-1');

@@ -28,7 +28,7 @@ function fakeConnection() {
 }
 
 function setup() {
-  const queueManager = new QueueManager({ onIdleDisconnect: async () => {} });
+  const queueManager = new QueueManager();
   const manager = new VoiceConnectionManager(queueManager, { connectTimeout: 1000 });
   const state = queueManager.getState(GUILD.id);
   const connection = fakeConnection();

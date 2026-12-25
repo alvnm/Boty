@@ -34,6 +34,8 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   }
 
   if (state.playbackState === 'paused') {
+    // Si la puso el bot al quedarse solo, a partir de ahora es de quien la pide
+    deps.musicPlayer.pause(guildId);
     await interaction.reply({
       content: '⏸️ La reproducción ya está pausada.',
       flags: MessageFlags.Ephemeral,

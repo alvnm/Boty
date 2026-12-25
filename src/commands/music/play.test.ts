@@ -35,7 +35,7 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
     openAudio: vi.fn(async () => { steps.push('abrir'); return { stream: new PassThrough(), format }; }),
   } satisfies IMusicService;
 
-  const queueManager = new QueueManager({ onIdleDisconnect: async () => {}, maxQueueSize });
+  const queueManager = new QueueManager({ maxQueueSize });
 
   const player = Object.assign(new EventEmitter(), {
     state: { status: 'idle' },
@@ -57,6 +57,7 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
     queueManager,
     voiceManager: voiceManager as unknown as VoiceConnectionManager,
     musicService,
+    hasListeners: () => true,
     getChannel: async () => ({
       isTextBased: () => true,
       send: async (message: unknown) => { messages.push(message); },

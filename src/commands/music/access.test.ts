@@ -29,7 +29,7 @@ function song(n: number) {
 }
 
 function setup() {
-  const queueManager = new QueueManager({ onIdleDisconnect: async () => {} });
+  const queueManager = new QueueManager();
   const musicPlayer = new MusicPlayer({
     queueManager,
     voiceManager: {
@@ -43,6 +43,7 @@ function setup() {
       suggest: vi.fn(async () => []),
       openAudio: vi.fn(() => new Promise(() => {})),
     } as unknown as IMusicService,
+    hasListeners: () => true,
     getChannel: async () => null,
   });
 

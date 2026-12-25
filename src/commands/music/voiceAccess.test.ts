@@ -77,7 +77,7 @@ describe('guardVoiceAccess', () => {
   beforeEach(() => {
     vi.stubEnv('DISCORD_TOKEN', 'prueba');
     vi.stubEnv('DISCORD_CLIENT_ID', '123456789012345678');
-    queueManager = new QueueManager({ onIdleDisconnect: async () => {} });
+    queueManager = new QueueManager();
     busy = false;
     deps = {
       queueManager,

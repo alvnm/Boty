@@ -1,5 +1,6 @@
 // ===== REPRODUCTOR PRINCIPAL (ORQUESTADOR) =====
 import {
+  AudioPlayerStatus,
   createAudioResource,
   StreamType,
   type AudioPlayer,
@@ -10,6 +11,7 @@ import type { LoopMode, QueueTrack } from '@/types';
 import type { Queue } from '@/structures/Queue.js';
 import type { QueueManager } from './QueueManager.js';
 import type { VoiceConnectionManager } from './VoiceConnectionManager.js';
+import { Presence, type Activity } from './Presence.js';
 import { toMusicError, type IMusicService, type TrackAudio } from './YTMusicService.js';
 import { formatTrackDuration } from '@/utils/format.js';
 
@@ -18,6 +20,10 @@ export interface MusicPlayerOptions {
   voiceManager: VoiceConnectionManager;
   musicService: IMusicService;
   getChannel: (channelId: string) => Promise<TextChannel | null>;
+  /** ¿Hay alguna persona en ese canal de voz? */
+  hasListeners: (channelId: string) => boolean;
+  /** Margen sin nada sonando antes de salir */
+  idleTimeoutMs?: number;
 }
 
 export type AddResult =
@@ -60,6 +66,8 @@ interface Playback {
 interface Session {
   guild?: Guild;
   playback?: Playback;
+  /** Pausa, reanuda o cierra según quién escucha y qué suena */
+  presence: Presence;
   connecting?: Promise<AudioPlayer>;
   /** Cadena que mantiene las peticiones de añadir en su orden de llegada */
   adding: Promise<unknown>;
@@ -83,6 +91,8 @@ export class MusicPlayer {
   private readonly voiceManager: VoiceConnectionManager;
   private readonly musicService: IMusicService;
   private readonly getChannel: MusicPlayerOptions['getChannel'];
+  private readonly hasListeners: MusicPlayerOptions['hasListeners'];
+  private readonly idleTimeoutMs: number;
   private readonly sessions = new Map<string, Session>();
 
   constructor(options: MusicPlayerOptions) {
@@ -90,6 +100,8 @@ export class MusicPlayer {
     this.voiceManager = options.voiceManager;
     this.musicService = options.musicService;
     this.getChannel = options.getChannel;
+    this.hasListeners = options.hasListeners;
+    this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000;
   }
 
   /**
@@ -101,6 +113,7 @@ export class MusicPlayer {
     const session = this.session(guildId);
     session.guild = guild;
     session.pendingAdds++;
+    this.syncPresence(guildId);
 
     const resolved = timed('buscar', resolve);
     resolved.catch(() => {}); // se atiende al llegar su turno
@@ -118,7 +131,10 @@ export class MusicPlayer {
       this.syncPreparation(guildId);
       const position = queue.upcoming.findIndex((t) => t.id === track.id) + 1;
       return { status: 'added', track, position, added, total: tracks.length };
-    }).finally(() => { session.pendingAdds--; });
+    }).finally(() => {
+      session.pendingAdds--;
+      this.syncPresence(guildId);
+    });
 
     session.adding = result.catch(() => {});
     return result;
@@ -163,10 +179,12 @@ export class MusicPlayer {
     return removed;
   }
 
+  /** Pausa pedida por una persona: aunque ya hubiera pausado el bot, deja de reanudarse sola */
   pause(guildId: string): boolean {
-    if (!this.voiceManager.getPlayer(guildId)?.pause(true)) return false;
-    this.queueManager.getState(guildId).setPlaybackState('paused');
-    return true;
+    this.sessions.get(guildId)?.presence.takeOver();
+    const paused = this.pausePlayer(guildId);
+    this.syncPresence(guildId);
+    return paused;
   }
 
   /**
@@ -175,8 +193,9 @@ export class MusicPlayer {
    */
   resume(guildId: string): boolean {
     const session = this.sessions.get(guildId);
-    if (this.voiceManager.getPlayer(guildId)?.unpause()) {
-      this.queueManager.getState(guildId).setPlaybackState('playing');
+    session?.presence.takeOver();
+    if (this.unpausePlayer(guildId)) {
+      this.syncPresence(guildId);
     } else if (session && !session.playback && this.queueManager.getQueue(guildId).current) {
       this.loadInBackground(guildId, session);
     } else {
@@ -194,6 +213,7 @@ export class MusicPlayer {
     const session = this.sessions.get(guildId);
     this.sessions.delete(guildId);
     if (session) {
+      session.presence.close();
       this.discardPrepared(session);
       this.halt(guildId, session);
     }
@@ -218,6 +238,40 @@ export class MusicPlayer {
         console.error(`[MusicPlayer] Error cerrando la sesión de guild ${guildId}:`, error);
       }
     }
+  }
+
+  /**
+   * Cuenta a la presencia cómo está la sesión. Se llama tras cada cambio de
+   * reproducción y desde fuera cuando alguien entra, sale o se mueve el bot.
+   */
+  syncPresence(guildId: string): void {
+    const session = this.sessions.get(guildId);
+    if (!session) return;
+    const { voiceState, playbackState } = this.queueManager.getState(guildId);
+    const { channelId } = voiceState;
+
+    let activity: Activity = 'idle';
+    if (session.playback?.resource) activity = playbackState === 'paused' ? 'paused' : 'playing';
+    else if (session.playback || session.pendingAdds > 0) activity = 'loading';
+
+    session.presence.update({
+      // Durante un corte el reproductor sigue ahí; antes de conectar, no
+      inChannel: !!this.voiceManager.getPlayer(guildId) && !!channelId,
+      listeners: !!channelId && this.hasListeners(channelId),
+      activity,
+    });
+  }
+
+  private pausePlayer(guildId: string): boolean {
+    if (!this.voiceManager.getPlayer(guildId)?.pause(true)) return false;
+    this.queueManager.getState(guildId).setPlaybackState('paused');
+    return true;
+  }
+
+  private unpausePlayer(guildId: string): boolean {
+    if (!this.voiceManager.getPlayer(guildId)?.unpause()) return false;
+    this.queueManager.getState(guildId).setPlaybackState('playing');
+    return true;
   }
 
   setVolume(guildId: string, volume: number): void {
@@ -247,11 +301,13 @@ export class MusicPlayer {
     if (!track) {
       this.discardPrepared(session);
       state.setPlaybackState('idle');
+      this.syncPresence(guildId);
       return;
     }
 
     const playback: Playback = { isRetry };
     session.playback = playback;
+    this.syncPresence(guildId);
     const since = Date.now();
 
     const [voice, audio] = await Promise.allSettled([
@@ -308,8 +364,14 @@ export class MusicPlayer {
     playback.resource = resource;
 
     const sentAt = Date.now();
+    let started = false;
+    // También al recuperarse de un corte, que es cuando vuelve a poderse pausar
     const onPlaying = () => {
-      console.log(`[Tiempos] empezar a sonar: ${Date.now() - sentAt} ms (${Date.now() - since} ms en total)`);
+      if (!started) {
+        console.log(`[Tiempos] empezar a sonar: ${Date.now() - sentAt} ms (${Date.now() - since} ms en total)`);
+      }
+      started = true;
+      this.syncPresence(guildId);
     };
     const onIdle = () => {
       if (session.playback !== playback) return;
@@ -324,16 +386,17 @@ export class MusicPlayer {
     };
 
     playback.detach = () => {
-      player.off('playing', onPlaying);
+      player.off(AudioPlayerStatus.Playing, onPlaying);
       player.off('idle', onIdle);
       player.off('error', onError);
     };
-    player.once('playing', onPlaying);
+    player.on(AudioPlayerStatus.Playing, onPlaying);
     player.once('idle', onIdle);
     player.once('error', onError);
 
-    player.play(resource);
     state.setPlaybackState('playing');
+    player.play(resource);
+    this.syncPresence(guildId);
 
     void this.notify(guildId, { embeds: [this.buildNowPlayingEmbed(track, state.queue)] });
     this.syncPreparation(guildId);
@@ -371,6 +434,7 @@ export class MusicPlayer {
     if (giveUp) {
       this.discardPrepared(session);
       this.queueManager.getState(guildId).setPlaybackState('idle');
+      this.syncPresence(guildId);
       content += `\n⏹️ Han fallado ${MAX_FAILURES} canciones seguidas y me detengo. `
         + `La cola se conserva (${queue.length + 1} canción(es)): usa \`/resume\` para continuar.`;
     } else {
@@ -388,6 +452,7 @@ export class MusicPlayer {
     session.playback = {
       retryTimer: setTimeout(() => this.loadInBackground(guildId, session, { isRetry: true }), RETRY_DELAY_MS),
     };
+    this.syncPresence(guildId);
   }
 
   private loadInBackground(guildId: string, session: Session, options?: { isRetry: boolean }): void {
@@ -413,7 +478,18 @@ export class MusicPlayer {
   private session(guildId: string): Session {
     let session = this.sessions.get(guildId);
     if (!session) {
-      session = { adding: Promise.resolve(), pendingAdds: 0, failures: 0 };
+      const presence = new Presence({
+        idleTimeoutMs: this.idleTimeoutMs,
+        pause: () => this.pausePlayer(guildId),
+        resume: () => this.unpausePlayer(guildId),
+        leave: (reason) => {
+          console.log(`[MusicPlayer] Saliendo de guild ${guildId}: ${reason}`);
+          this.close(guildId, reason).catch((error) => {
+            console.error(`[MusicPlayer] Error cerrando la sesión de guild ${guildId}:`, error);
+          });
+        },
+      });
+      session = { presence, adding: Promise.resolve(), pendingAdds: 0, failures: 0 };
       this.sessions.set(guildId, session);
     }
     return session;
@@ -427,7 +503,10 @@ export class MusicPlayer {
     session.connecting ??= timed('conectar a voz', async () => {
       const { channelId } = this.queueManager.getState(guildId).voiceState;
       if (!session.guild || !channelId) throw new Error('No hay canal de voz para reproducir');
-      return this.voiceManager.connect(session.guild, channelId);
+      const connected = await this.voiceManager.connect(session.guild, channelId);
+      // El canal pudo vaciarse mientras se conectaba
+      this.syncPresence(guildId);
+      return connected;
     }).finally(() => { session.connecting = undefined; });
     return session.connecting;
   }

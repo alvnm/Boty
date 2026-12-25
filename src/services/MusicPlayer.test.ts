@@ -87,7 +87,7 @@ function setup({ loop = 'off' as LoopMode } = {}) {
   });
   const musicService = { openAudio } as unknown as IMusicService;
 
-  const queueManager = new QueueManager({ onIdleDisconnect: async () => {} });
+  const queueManager = new QueueManager();
   queueManager.getQueue(GUILD.id).setLoopMode(loop);
   queueManager.getState(GUILD.id).setTextChannelId('texto-1');
 
@@ -112,6 +112,7 @@ function setup({ loop = 'off' as LoopMode } = {}) {
     queueManager,
     voiceManager: voiceManager as unknown as VoiceConnectionManager,
     musicService,
+    hasListeners: () => true,
     getChannel: async () => ({
       isTextBased: () => true,
       send: async (message: unknown) => { messages.push(message); },

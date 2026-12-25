@@ -7,8 +7,6 @@ export interface QueueManagerOptions {
   maxQueueSize?: number;
   defaultVolume?: number;
   defaultLoopMode?: LoopMode;
-  idleTimeoutMs?: number;
-  onIdleDisconnect: (guildId: string) => Promise<void>;
 }
 
 /**
@@ -19,15 +17,13 @@ export class QueueManager {
   private states = new Map<string, GuildState>();
   private readonly options: Required<QueueManagerOptions>;
 
-  constructor(options: QueueManagerOptions) {
+  constructor(options: QueueManagerOptions = {}) {
     const config = getConfig();
 
     this.options = {
       maxQueueSize: options.maxQueueSize ?? config.MAX_QUEUE_SIZE,
       defaultVolume: options.defaultVolume ?? config.DEFAULT_VOLUME,
       defaultLoopMode: options.defaultLoopMode ?? 'off',
-      idleTimeoutMs: options.idleTimeoutMs ?? config.VOICE_IDLE_TIMEOUT,
-      onIdleDisconnect: options.onIdleDisconnect,
     };
   }
 
@@ -39,8 +35,6 @@ export class QueueManager {
         maxQueueSize: this.options.maxQueueSize,
         defaultVolume: this.options.defaultVolume,
         defaultLoopMode: this.options.defaultLoopMode,
-        idleTimeoutMs: this.options.idleTimeoutMs,
-        onIdleTimeout: this.handleIdleTimeout.bind(this),
       });
       this.states.set(guildId, state);
     }
@@ -90,12 +84,5 @@ export class QueueManager {
       totalPlaying,
       connected,
     };
-  }
-
-  // ===== CALLBACKS INTERNOS =====
-
-  private async handleIdleTimeout(guildId: string): Promise<void> {
-    console.log(`[QueueManager] Timeout de inactividad para guild ${guildId}`);
-    await this.options.onIdleDisconnect(guildId);
   }
 }

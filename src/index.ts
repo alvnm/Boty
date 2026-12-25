@@ -13,7 +13,7 @@ import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { YTMusicService } from '@/services/YTMusicService.js';
 import { readyEvent } from '@/events/ready.js';
 import { interactionCreateEvent } from '@/events/interactionCreate.js';
-import { voiceStateUpdateEvent, injectVoiceStateDeps } from '@/events/voiceStateUpdate.js';
+import { voiceStateUpdateEvent, injectVoiceStateDeps, channelHasListeners } from '@/events/voiceStateUpdate.js';
 import { errorEvent, warnEvent, debugEvent } from '@/events/error.js';
 
 // ===== CARGA DE CONFIGURACIÓN =====
@@ -41,11 +41,6 @@ const queueManager = new QueueManager({
   maxQueueSize: config.MAX_QUEUE_SIZE,
   defaultVolume: config.DEFAULT_VOLUME,
   defaultLoopMode: 'off',
-  idleTimeoutMs: config.VOICE_IDLE_TIMEOUT,
-  onIdleDisconnect: async (guildId) => {
-    await musicPlayer.close(guildId, 'idle');
-    console.log(`[Idle] Desconectado por inactividad: ${guildId}`);
-  },
 });
 
 const voiceManager: VoiceConnectionManager = new VoiceConnectionManager(queueManager, {
@@ -59,6 +54,8 @@ const musicPlayer: MusicPlayer = new MusicPlayer({
     const channel = client.channels.cache.get(channelId);
     return channel?.isTextBased() ? (channel as TextChannel) : null;
   },
+  hasListeners: (channelId) => channelHasListeners(client, channelId),
+  idleTimeoutMs: config.VOICE_IDLE_TIMEOUT,
 });
 
 // ===== INYECCIÓN DE DEPENDENCIAS A COMANDOS =====
