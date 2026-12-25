@@ -14,10 +14,13 @@ import { readyEvent } from '@/events/ready.js';
 import { interactionCreateEvent } from '@/events/interactionCreate.js';
 import { voiceStateUpdateEvent, injectVoiceStateDeps, channelHasListeners } from '@/events/voiceStateUpdate.js';
 import { errorEvent, warnEvent, debugEvent } from '@/events/error.js';
+import { aplicarNivelLog } from '@/utils/logLevel.js';
+import { crearApagado } from '@/utils/apagado.js';
 
 // ===== CARGA DE CONFIGURACIÓN =====
 loadConfig();
 const config = getConfig();
+aplicarNivelLog(console, config.LOG_LEVEL);
 
 // ===== CLIENTE DISCORD =====
 // Solo intents no privilegiados: los comandos llegan como interacciones y el bot
@@ -104,24 +107,26 @@ process.on('unhandledRejection', (reason) => {
   console.error('[Process] Unhandled Rejection:', reason);
 });
 
-process.on('uncaughtException', (error) => {
-  console.error('[Process] Uncaught Exception:', error);
-  shutdown().catch(() => process.exit(1));
+// Un solo camino de apagado: 0 para SIGINT/SIGTERM, 1 tras una excepción no capturada
+const apagar = crearApagado({
+  cerrarSesiones: () => musicPlayer.closeAll('shutdown'),
+  destruirCliente: () => client.destroy(),
+  salir: (codigo) => process.exit(codigo),
 });
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('uncaughtException', (error) => {
+  console.error('[Process] Uncaught Exception:', error);
+  void apagar(1);
+});
 
-async function shutdown(): Promise<void> {
+process.on('SIGINT', () => {
   console.log('\n[Shutdown] Cerrando bot...');
-
-  await musicPlayer.closeAll('shutdown');
-
-  client.destroy();
-
-  console.log('[Shutdown] ✅ Bot cerrado correctamente');
-  process.exit(0);
-}
+  void apagar(0);
+});
+process.on('SIGTERM', () => {
+  console.log('\n[Shutdown] Cerrando bot...');
+  void apagar(0);
+});
 
 // ===== INICIO =====
 async function main(): Promise<void> {
