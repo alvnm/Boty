@@ -79,8 +79,14 @@ const SUGGEST_CACHE_TTL_MS = 60_000;
 const SUGGEST_CACHE_MAX_ENTRIES = 50;
 
 const UNSUPPORTED_URL =
-  'URL no admitida: solo videos y playlists de YouTube y YouTube Music.';
+  'URL no admitida: solo videos, playlists y álbumes de YouTube y YouTube Music.';
 const UNAVAILABLE_PLAYLIST = 'No se pudo abrir la playlist (privada, borrada o inexistente).';
+const UNAVAILABLE_ALBUM = 'No se pudo abrir el álbum (no disponible o inexistente).';
+
+/** Consulta de la web de YouTube Music; `ytdl-core` no sabe pasar de un álbum a su playlist */
+const MUSIC_BROWSE_URL = 'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false';
+const MUSIC_CLIENT = { clientName: 'WEB_REMIX', clientVersion: '1.20261025.12.00' };
+const ALBUM_TIMEOUT_MS = 10_000;
 
 export interface MusicServiceOptions {
   /** `name=value; ...` o el contenido de un export Netscape; tiene prioridad sobre el archivo */
@@ -95,7 +101,7 @@ export interface IMusicService {
   search(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
   /** Como `search`, pero nunca rechaza y responde en unos 2 segundos (vacío si no llega a tiempo o falla) */
   suggest(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
-  /** Un video, o todas las canciones si es la página de una playlist */
+  /** Un video, o todas las canciones si es un álbum o la página de una playlist */
   resolveUrl(url: string, requestedBy: string): Promise<QueueTrack[]>;
   openAudio(track: QueueTrack): Promise<TrackAudio>;
 }
@@ -185,19 +191,47 @@ export class YTMusicService implements IMusicService {
 
     const source = url.includes('music.youtube.com') ? 'youtube_music' : 'youtube';
     try {
-      if (kind === 'playlist') {
-        const { videos } = await this.getClient().getPlaylist(url);
+      if (kind !== 'video') {
+        const playlist = kind === 'album' ? await this.albumPlaylistId(url) : url;
+        const { videos } = await this.getClient().getPlaylist(playlist);
         return videos.map((video) => toTrack(video, source, requestedBy));
       }
       const { videoDetails } = await this.getClient().getInfo(url);
       return [toTrack(videoDetails, source, requestedBy)];
     } catch (error) {
       const musicError = toMusicError(error);
-      if (kind === 'playlist' && musicError.category === 'definitivo') {
-        throw new MusicError('definitivo', { cause: error }, UNAVAILABLE_PLAYLIST);
+      if (kind !== 'video' && musicError.category === 'definitivo') {
+        const message = kind === 'album' ? UNAVAILABLE_ALBUM : UNAVAILABLE_PLAYLIST;
+        throw new MusicError('definitivo', { cause: error }, message);
       }
       throw musicError;
     }
+  }
+
+  /**
+   * ID de la playlist (`OLAK5uy_…`) de un álbum, tomado de su dirección canónica. La consulta
+   * es anónima. Solo se da por inexistente si YouTube contesta con una página sin esa dirección
+   * (o 404); cualquier otra respuesta rara es un fallo temporal.
+   */
+  private async albumPlaylistId(url: string): Promise<string> {
+    const response = await (this.options.fetch ?? fetch)(MUSIC_BROWSE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ context: { client: MUSIC_CLIENT }, browseId: albumId(url) }),
+      signal: AbortSignal.timeout(ALBUM_TIMEOUT_MS),
+    });
+    if (response.status === 404) throw new MusicError('definitivo');
+    if (response.status === 429) throw new MusicError('bloqueo');
+    if (!response.ok) throw new MusicError('temporal');
+
+    const body = (await response.json()) as {
+      microformat?: { microformatDataRenderer?: { urlCanonical?: string } };
+    };
+    const page = body.microformat?.microformatDataRenderer;
+    if (!page) throw new MusicError('temporal');
+    const playlistId = parsePlaylistId(page.urlCanonical ?? '');
+    if (!playlistId) throw new MusicError('definitivo');
+    return playlistId;
   }
 
   /** Abre el audio de una pista e indica su formato */
@@ -252,10 +286,22 @@ function withRequester(tracks: QueueTrack[], requestedBy: string): QueueTrack[] 
   return tracks.map((track) => ({ ...track, requestedBy }));
 }
 
-/** Qué pide una URL; `undefined` si no es un video ni la página de una playlist */
-function urlKind(url: string): 'video' | 'playlist' | undefined {
-  const parsed = URL.parse(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+function toUrl(url: string): URL | null {
+  return URL.parse(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+}
+
+/** El `MPREb_…` de un enlace `music.youtube.com/browse/`; las demás páginas `/browse/` no valen */
+function albumId(url: string): string | undefined {
+  const parsed = toUrl(url);
+  if (parsed?.hostname !== 'music.youtube.com') return undefined;
+  return /^\/browse\/(MPREb_[\w-]+)\/?$/.exec(parsed.pathname)?.[1];
+}
+
+/** Qué pide una URL; `undefined` si no es un video, un álbum ni la página de una playlist */
+function urlKind(url: string): 'video' | 'playlist' | 'album' | undefined {
+  const parsed = toUrl(url);
   if (!parsed) return undefined;
+  if (albumId(url)) return 'album';
 
   // Las funciones de la librería comprueban además que el dominio sea de YouTube
   if (parsed.pathname === '/playlist') return parsePlaylistId(url) ? 'playlist' : undefined;

@@ -246,6 +246,104 @@ describe('resolver una URL', () => {
   });
 });
 
+/** `fetch` simulado que contesta a la consulta de un álbum */
+function albumFetch(answer: () => Response | Promise<Response>) {
+  return vi.fn<typeof fetch>(async () => answer());
+}
+
+/** Respuesta de `browse` de YouTube Music, reducida a lo que se lee */
+function albumPage(microformat: Record<string, unknown>) {
+  return () => Response.json({ microformat: { microformatDataRenderer: microformat } });
+}
+
+const ALBUM_PLAYLIST = 'OLAK5uy_abcdefghijklmnop';
+const FOUND = albumPage({ urlCanonical: `https://music.youtube.com/playlist?list=${ALBUM_PLAYLIST}` });
+const ALBUM_URL = 'https://music.youtube.com/browse/MPREb_abcdefghijk';
+
+describe('resolver un álbum', () => {
+  it.each([
+    ALBUM_URL,
+    `${ALBUM_URL}?si=abc&feature=share`,
+    'music.youtube.com/browse/MPREb_abcdefghijk',
+    'music.youtube.com/browse/MPREb_abcdefghijk?si=abc',
+  ])('añade el álbum entero y en orden: %s', async (url) => {
+    const { client, getPlaylist, getInfo } = urlClient();
+    const fetch = albumFetch(FOUND);
+
+    const tracks = await new YTMusicService({ createClient: () => client, fetch }).resolveUrl(url, 'user-2');
+
+    expect(tracks.map((t) => t.title)).toEqual(['Primera', 'Segunda']);
+    expect(tracks[0]).toMatchObject({
+      requestedBy: 'user-2',
+      source: 'youtube_music',
+      url: 'https://music.youtube.com/watch?v=ddddddddddd',
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ browseId: 'MPREb_abcdefghijk' });
+    expect(getPlaylist).toHaveBeenCalledWith(ALBUM_PLAYLIST);
+    expect(getInfo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    // Así contesta YouTube a un álbum que no existe: 200 sin dirección canónica
+    ['no existe', albumPage({ noindex: true })],
+    ['responde 404', () => new Response('', { status: 404 })],
+  ])('dice que no se puede abrir el álbum si %s', async (_caso, answer) => {
+    const { client, getPlaylist } = urlClient();
+    const service = new YTMusicService({ createClient: () => client, fetch: albumFetch(answer) });
+
+    await expect(service.resolveUrl(ALBUM_URL, 'user-2')).rejects.toMatchObject({
+      name: 'MusicError',
+      category: 'definitivo',
+      message: expect.stringContaining('álbum'),
+    });
+    expect(getPlaylist).not.toHaveBeenCalled();
+  });
+
+  it('también habla del álbum si lo que no se puede abrir es su playlist', async () => {
+    const { client, getPlaylist } = urlClient();
+    getPlaylist.mockRejectedValueOnce(new YtdlError('NOT_FOUND', 'no existe'));
+    const service = new YTMusicService({ createClient: () => client, fetch: albumFetch(FOUND) });
+
+    await expect(service.resolveUrl(ALBUM_URL, 'user-2')).rejects.toMatchObject({
+      category: 'definitivo',
+      message: expect.stringContaining('álbum'),
+    });
+  });
+
+  it.each([
+    ['falla la red', () => Promise.reject(new TypeError('fetch failed')), 'temporal'],
+    ['YouTube responde 500', () => new Response('', { status: 500 }), 'temporal'],
+    ['YouTube responde 503', () => new Response('', { status: 503 }), 'temporal'],
+    ['la respuesta no es JSON', () => new Response('<html>'), 'temporal'],
+    ['la respuesta no tiene la forma esperada', () => Response.json({}), 'temporal'],
+    ['YouTube limita las peticiones', () => new Response('', { status: 429 }), 'bloqueo'],
+  ])('no da el álbum por inexistente si %s', async (_caso, answer, category) => {
+    const { client } = urlClient();
+    const service = new YTMusicService({ createClient: () => client, fetch: albumFetch(answer) });
+
+    await expect(service.resolveUrl(ALBUM_URL, 'user-2')).rejects.toMatchObject({ name: 'MusicError', category });
+  });
+
+  it.each([
+    'https://music.youtube.com/browse/UCabcdefghijklmnopqrstuv',
+    'https://music.youtube.com/browse/VLPLabcdefghijklmnop',
+    'https://music.youtube.com/browse/MPREb_abcdefghijk/otra',
+    'https://www.youtube.com/browse/MPREb_abcdefghijk',
+    'https://music.youtube.com.example.com/browse/MPREb_abcdefghijk',
+    'https://example.com/browse/MPREb_abcdefghijk',
+  ])('rechaza otras rutas y dominios sin consultar YouTube: %s', async (url) => {
+    const { client, getPlaylist } = urlClient();
+    const fetch = albumFetch(FOUND);
+
+    await expect(
+      new YTMusicService({ createClient: () => client, fetch }).resolveUrl(url, 'user-2'),
+    ).rejects.toMatchObject({ message: expect.stringContaining('URL no admitida') });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(getPlaylist).not.toHaveBeenCalled();
+  });
+});
+
 describe('cookies', () => {
   const NETSCAPE = [
     '# Netscape HTTP Cookie File',
