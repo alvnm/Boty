@@ -162,3 +162,28 @@ npm notice run tsx src/index.ts
 [VoiceConnectionManager] Conectado a guild 1556795881565720699, canal 1556815733231460403
 (node:58553) Warning: Supplying "ephemeral" for interaction response options is deprecated. Utilize flags instead.
 (Use `node --trace-warnings ...` to show where the warning was created)
+[VoiceConnectionManager] Desconectado de guild 1556795881565720699
+[VoiceStateUpdate] Bot desconectado de guild 1556795881565720699
+[VoiceConnectionManager] Desconectado de guild 1556795881565720699
+[Command/play] Error: MusicError: El video no está disponible (privado, borrado, bloqueado o sin audio).
+    at toMusicError (/home/alium/Desktop/Boty/src/services/YTMusicService.ts:69:10)
+    at YTMusicService.resolveTrack (/home/alium/Desktop/Boty/src/services/YTMusicService.ts:121:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Object.execute (/home/alium/Desktop/Boty/src/commands/music/play.ts:110:15)
+    at async handleCommand (/home/alium/Desktop/Boty/src/events/interactionCreate.ts:54:5)
+    at async Object.execute (/home/alium/Desktop/Boty/src/events/interactionCreate.ts:20:7) {
+  category: 'definitivo',
+  [cause]: YtdlError: Not a YouTube video URL, channel live URL or ID: https://music.youtube.com/playlist?list=PLLLkH9hCkIOlfY3-7bwpM3T7BoCzSUfAc
+      at getVideoTarget (file:///home/alium/Desktop/Boty/node_modules/@distube/ytdl-core/dist/url.js:59:11)
+      at Ytdl.getInfo (file:///home/alium/Desktop/Boty/node_modules/@distube/ytdl-core/dist/ytdl.js:91:40)
+      at YTMusicService.resolveTrack (/home/alium/Desktop/Boty/src/services/YTMusicService.ts:117:55)
+      at Object.execute (/home/alium/Desktop/Boty/src/commands/music/play.ts:110:39)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async handleCommand (/home/alium/Desktop/Boty/src/events/interactionCreate.ts:54:5)
+      at async Object.execute (/home/alium/Desktop/Boty/src/events/interactionCreate.ts:20:7) {
+    code: 'INVALID_URL',
+    attempts: [],
+    startTime: undefined,
+    availableCountries: undefined
+  }
+}
