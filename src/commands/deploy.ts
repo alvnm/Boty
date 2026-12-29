@@ -6,18 +6,19 @@ import { musicCommandData } from './music/index.js';
 import { utilityCommands } from './utility/index.js';
 import { isEntryPoint } from '@/utils/entryPoint.js';
 
+/** Definiciones que se registran: todas las de música y utilidad, sin lista aparte */
+export const deployableCommandData = [...musicCommandData, ...utilityCommands.map((c) => c.data)];
+
 export async function deployCommands(): Promise<void> {
   const config = getConfig();
-
-  const commands = [...musicCommandData, ...utilityCommands.map((c) => c.data)];
 
   const rest = new REST({ version: '10' }).setToken(config.DISCORD_TOKEN);
 
   try {
-    console.log(`[Deploy] Registrando ${commands.length} slash commands...`);
+    console.log(`[Deploy] Registrando ${deployableCommandData.length} slash commands...`);
 
     const data = (await rest.put(Routes.applicationCommands(config.DISCORD_CLIENT_ID), {
-      body: commands,
+      body: deployableCommandData,
     })) as unknown[];
 
     console.log(`[Deploy] ✅ ${data.length} comandos registrados globalmente`);

@@ -1,5 +1,11 @@
 // ===== COMANDO /stop =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  InteractionContextType,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -12,7 +18,8 @@ export interface StopCommandDeps {
 
 export const stopData = new SlashCommandBuilder()
   .setName('stop')
-  .setDescription('Detiene la reproducción, limpia la cola y desconecta el bot');
+  .setDescription('Detiene la reproducción, limpia la cola y desconecta el bot')
+  .setContexts(InteractionContextType.Guild);
 
 async function execute(deps: StopCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;

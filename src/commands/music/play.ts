@@ -1,6 +1,7 @@
 // ===== COMANDO /play =====
 import {
   SlashCommandBuilder,
+  InteractionContextType,
   ChatInputCommandInteraction,
   AutocompleteInteraction,
   EmbedBuilder,
@@ -23,6 +24,7 @@ export interface PlayCommandDeps {
 export const playData = new SlashCommandBuilder()
   .setName('play')
   .setDescription('Reproduce una canción o playlist de YouTube/YouTube Music')
+  .setContexts(InteractionContextType.Guild)
   .addStringOption((option) =>
     option
       .setName('query')

@@ -1,5 +1,11 @@
 // ===== COMANDO /queue =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  InteractionContextType,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { formatDurationSec, formatTrackDuration, formatQueueTracks, truncate } from '@/utils/format.js';
@@ -11,6 +17,7 @@ export interface QueueCommandDeps {
 export const queueData = new SlashCommandBuilder()
   .setName('queue')
   .setDescription('Muestra la cola de reproducción')
+  .setContexts(InteractionContextType.Guild)
   .addIntegerOption((option) =>
     option
       .setName('pagina')

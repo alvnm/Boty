@@ -1,5 +1,5 @@
 // ===== COMANDO /volume =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, InteractionContextType, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -13,6 +13,7 @@ export interface VolumeCommandDeps {
 export const volumeData = new SlashCommandBuilder()
   .setName('volume')
   .setDescription('Cambia o muestra el volumen de reproducción (0-100)')
+  .setContexts(InteractionContextType.Guild)
   .addIntegerOption((option) =>
     option
       .setName('nivel')

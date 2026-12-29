@@ -1,5 +1,11 @@
 // ===== COMANDO /nowplaying =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  InteractionContextType,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -13,6 +19,7 @@ export interface NowPlayingCommandDeps {
 export const nowPlayingData = new SlashCommandBuilder()
   .setName('nowplaying')
   .setDescription('Muestra información de la canción actual')
+  .setContexts(InteractionContextType.Guild)
   .addBooleanOption((option) =>
     option
       .setName('detallado')

@@ -1,5 +1,11 @@
 // ===== COMANDO /clear =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  InteractionContextType,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -12,7 +18,8 @@ export interface ClearCommandDeps {
 
 export const clearData = new SlashCommandBuilder()
   .setName('clear')
-  .setDescription('Limpia la cola de reproducción (mantiene la canción actual)');
+  .setDescription('Limpia la cola de reproducción (mantiene la canción actual)')
+  .setContexts(InteractionContextType.Guild);
 
 async function execute(deps: ClearCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;

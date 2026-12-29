@@ -1,8 +1,17 @@
 // ===== COMANDO /ping =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  InteractionContextType,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 
-const data = new SlashCommandBuilder().setName('ping').setDescription('Verifica la latencia del bot');
+const data = new SlashCommandBuilder()
+  .setName('ping')
+  .setDescription('Verifica la latencia del bot')
+  .setContexts(InteractionContextType.Guild);
 
 async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const sent = await interaction.reply({

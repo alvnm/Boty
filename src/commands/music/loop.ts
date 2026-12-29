@@ -1,5 +1,5 @@
 // ===== COMANDO /loop =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, InteractionContextType, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -14,6 +14,7 @@ export interface LoopCommandDeps {
 export const loopData = new SlashCommandBuilder()
   .setName('loop')
   .setDescription('Cambia el modo de bucle de la cola')
+  .setContexts(InteractionContextType.Guild)
   .addStringOption((option) =>
     option
       .setName('modo')

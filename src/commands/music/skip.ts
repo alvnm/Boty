@@ -1,5 +1,11 @@
 // ===== COMANDO /skip =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  InteractionContextType,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -14,6 +20,7 @@ export interface SkipCommandDeps {
 export const skipData = new SlashCommandBuilder()
   .setName('skip')
   .setDescription('Salta la canción actual')
+  .setContexts(InteractionContextType.Guild)
   .addIntegerOption((option) =>
     option
       .setName('position')

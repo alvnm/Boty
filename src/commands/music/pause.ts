@@ -1,5 +1,11 @@
 // ===== COMANDO /pause =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  InteractionContextType,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -10,7 +16,10 @@ export interface PauseCommandDeps {
   musicPlayer: MusicPlayer;
 }
 
-export const pauseData = new SlashCommandBuilder().setName('pause').setDescription('Pausa la reproducción actual');
+export const pauseData = new SlashCommandBuilder()
+  .setName('pause')
+  .setDescription('Pausa la reproducción actual')
+  .setContexts(InteractionContextType.Guild);
 
 async function execute(deps: PauseCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
