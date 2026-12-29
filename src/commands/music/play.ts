@@ -153,7 +153,7 @@ async function execute(deps: PlayCommandDeps, interaction: ChatInputCommandInter
 
 /** Con varias canciones (playlist) muestra la primera y cuántas entraron */
 function buildAddedEmbed(
-  { track, position, added, total }: Extract<AddResult, { status: 'added' }>,
+  { track, position, added, total, hasMore }: Extract<AddResult, { status: 'added' }>,
   playNext: boolean,
   userId: string,
 ): EmbedBuilder {
@@ -162,7 +162,9 @@ function buildAddedEmbed(
   if (total > 1) {
     title = playNext ? `⏭️ ${added} canciones añadidas como siguientes` : `✅ ${added} canciones añadidas a la cola`;
     description = `Primera: ${description}`;
-    if (added < total) {
+    if (hasMore) {
+      description += '\n\n⚠️ No ha entrado la lista entera: el resto no cabe en la cola.';
+    } else if (added < total) {
       description += `\n\n⚠️ Han entrado ${added} de ${total}: el resto no cabe en la cola.`;
     }
   }

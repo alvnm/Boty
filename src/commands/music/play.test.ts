@@ -322,6 +322,52 @@ describe('qué se añade', () => {
     expect(replies.at(-1)?.embeds?.[0].data.description).toContain('Han entrado 3 de 5');
   });
 
+  /** Servicio real sobre un cliente que corta en `limit`, como hace la librería */
+  function serviceWithPlaylist(size: number, maxQueueSize: number) {
+    const getPlaylist = vi.fn(async (_playlist: string, { limit }: { limit?: number } = {}) => ({
+      videoCount: size,
+      videos: songs(size)
+        .slice(0, limit)
+        .map((song) => ({
+          id: new URL(song.url).searchParams.get('v')!,
+          title: song.title,
+          author: { name: song.author },
+          lengthSeconds: song.duration,
+          thumbnails: [],
+          isLive: false,
+        })),
+    }));
+    const createClient = () => ({ getPlaylist }) as unknown as YoutubeClient;
+    return new YTMusicService({ createClient, maxQueueSize });
+  }
+
+  it.each([
+    ['tiene una más de las que caben', 4],
+    ['es mucho más larga', 9],
+  ])('si solo se lee parte de la lista porque %s, avisa sin dar un total', async (_case, size) => {
+    const { play, musicService, queueManager, replies } = setup({ maxQueueSize: 2 });
+    const service = serviceWithPlaylist(size, 2);
+    musicService.resolveUrl.mockImplementationOnce(() => service.resolveUrl(PLAYLIST, 'user-1'));
+
+    await play(PLAYLIST);
+
+    expect(titles(queueManager)).toEqual(['Canción 1', 'Canción 2', 'Canción 3']);
+    const description = replies.at(-1)?.embeds?.[0].data.description;
+    expect(description).toContain('el resto no cabe');
+    expect(description).not.toMatch(/\d+ de \d+/);
+  });
+
+  it('si la lista llena justo la cola, no avisa', async () => {
+    const { play, musicService, queueManager, replies } = setup({ maxQueueSize: 2 });
+    const service = serviceWithPlaylist(3, 2);
+    musicService.resolveUrl.mockImplementationOnce(() => service.resolveUrl(PLAYLIST, 'user-1'));
+
+    await play(PLAYLIST);
+
+    expect(titles(queueManager)).toEqual(['Canción 1', 'Canción 2', 'Canción 3']);
+    expect(replies.at(-1)?.embeds?.[0].data.description).not.toContain('no cabe');
+  });
+
   it.each([
     ['una canción', 1, ['nueva 1']],
     ['una playlist, en su orden', 2, ['nueva 1', 'nueva 2']],

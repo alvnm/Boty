@@ -95,17 +95,22 @@ export interface MusicServiceOptions {
   /** `name=value; ...` o el contenido de un export Netscape; tiene prioridad sobre el archivo */
   cookies?: string;
   cookiesFile?: string;
+  /** Máximo de canciones pendientes por servidor; 0 o sin indicar es sin límite */
+  maxQueueSize?: number;
   createClient?: (options: YtdlOptions) => YoutubeClient;
   fetch?: typeof fetch;
 }
+
+/** `hasMore`: la lista tiene más canciones que las devueltas, porque no podrían caber en la cola */
+export type ResolvedTracks = QueueTrack[] & { hasMore?: boolean };
 
 export interface IMusicService {
   initialize(): Promise<void>;
   search(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
   /** Como `search`, pero nunca rechaza y responde en unos 2 segundos (vacío si no llega a tiempo o falla) */
   suggest(query: string, requestedBy: string, limit?: number): Promise<QueueTrack[]>;
-  /** Un video, o todas las canciones si es un álbum o la página de una playlist */
-  resolveUrl(url: string, requestedBy: string): Promise<QueueTrack[]>;
+  /** Un video o, si es un álbum o la página de una playlist, sus canciones (hasta las que caben en la cola) */
+  resolveUrl(url: string, requestedBy: string): Promise<ResolvedTracks>;
   openAudio(track: QueueTrack): Promise<TrackAudio>;
 }
 
@@ -188,7 +193,7 @@ export class YTMusicService implements IMusicService {
   }
 
   /** Metadatos a partir de una URL; un video con `list=` es solo ese video */
-  async resolveUrl(url: string, requestedBy: string): Promise<QueueTrack[]> {
+  async resolveUrl(url: string, requestedBy: string): Promise<ResolvedTracks> {
     const kind = urlKind(url);
     if (!kind) throw new MusicError('definitivo', undefined, UNSUPPORTED_URL);
 
@@ -196,8 +201,7 @@ export class YTMusicService implements IMusicService {
     try {
       if (kind !== 'video') {
         const playlist = kind === 'album' ? await this.albumPlaylistId(url) : url;
-        const { videos } = await this.getClient().getPlaylist(playlist);
-        return videos.map((video) => toTrack(video, source, requestedBy));
+        return await this.playlistTracks(playlist, source, requestedBy);
       }
       const { videoDetails } = await this.getClient().getInfo(url);
       return [toTrack(videoDetails, source, requestedBy)];
@@ -209,6 +213,24 @@ export class YTMusicService implements IMusicService {
       }
       throw musicError;
     }
+  }
+
+  /**
+   * Caben las pendientes y la actual. Se lee una canción más, solo para saber si la lista sigue:
+   * `videoCount` puede faltar o incluir videos no disponibles. Sin límite de cola, se lee entera.
+   */
+  private async playlistTracks(
+    playlist: string,
+    source: 'youtube' | 'youtube_music',
+    requestedBy: string,
+  ): Promise<ResolvedTracks> {
+    const max = this.options.maxQueueSize;
+    const capacity = max ? max + 1 : Infinity;
+    const limit = max ? capacity + 1 : undefined;
+    const { videos } = await this.getClient().getPlaylist(playlist, { limit });
+    const tracks: ResolvedTracks = videos.slice(0, capacity).map((video) => toTrack(video, source, requestedBy));
+    if (videos.length > capacity) tracks.hasMore = true;
+    return tracks;
   }
 
   /**

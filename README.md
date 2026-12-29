@@ -95,7 +95,7 @@ Se lee de `.env` y se valida al arrancar. Una variable opcional vacía toma su v
 | `YTMUSIC_COOKIES` | sin cookies | Cookies de YouTube en texto. Tiene prioridad sobre el archivo. |
 | `YTMUSIC_COOKIES_FILE` | sin cookies | Ruta a un archivo de cookies, por ejemplo `./cookies.txt`. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` o `error`. |
-| `MAX_QUEUE_SIZE` | `200` | Máximo de canciones en cola por servidor; `0` es sin límite. |
+| `MAX_QUEUE_SIZE` | `200` | Máximo de canciones en cola por servidor; `0` es sin límite. De las playlists y álbumes solo se lee lo que puede caber (y una canción más, para avisar si quedan fuera). |
 | `VOICE_IDLE_TIMEOUT` | `300000` | Milisegundos sin nada sonando antes de salir (mínimo 1000). |
 | `DEFAULT_VOLUME` | `0.5` | Volumen inicial, de `0` a `1`. |
 

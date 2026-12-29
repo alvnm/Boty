@@ -306,7 +306,7 @@ describe('resolver un álbum', () => {
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ browseId: 'MPREb_abcdefghijk' });
-    expect(getPlaylist).toHaveBeenCalledWith(ALBUM_PLAYLIST);
+    expect(getPlaylist).toHaveBeenCalledWith(ALBUM_PLAYLIST, {});
     expect(getInfo).not.toHaveBeenCalled();
   });
 
@@ -606,5 +606,56 @@ describe('sugerencias', () => {
 
     expect(first[0].requestedBy).toBe('user-1');
     expect(second[0].requestedBy).toBe('user-2');
+  });
+});
+
+describe('límite al leer listas', () => {
+  const PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLabcdefghijklmnop';
+
+  /** Cliente con una lista de `size` videos que corta en `limit`, como hace la librería */
+  function listClient(size: number) {
+    const videos = Array.from({ length: size }, (_, i) => video(`v${String(i).padStart(10, '0')}`, `Canción ${i + 1}`));
+    const getPlaylist = vi.fn(async (_playlist: string, { limit }: { limit?: number } = {}) => ({
+      videos: videos.slice(0, limit),
+    }));
+    return { client: { getPlaylist } as unknown as YoutubeClient, getPlaylist };
+  }
+
+  function resolve(url: string, size: number, maxQueueSize: number) {
+    const { client, getPlaylist } = listClient(size);
+    const service = new YTMusicService({ createClient: () => client, fetch: albumFetch(FOUND), maxQueueSize });
+    return { tracks: service.resolveUrl(url, 'user-2'), getPlaylist };
+  }
+
+  it.each([
+    ['una playlist', PLAYLIST_URL],
+    ['un álbum', ALBUM_URL],
+  ])('de %s devuelve las que caben, con la actual, y dice que hay más', async (_case, url) => {
+    const { tracks, getPlaylist } = resolve(url, 1000, 200);
+
+    const result = await tracks;
+    expect(result).toHaveLength(201);
+    expect(result.hasMore).toBe(true);
+    // Una más de las que caben, solo para saber que la lista sigue
+    expect(getPlaylist).toHaveBeenCalledWith(expect.any(String), { limit: 202 });
+  });
+
+  it.each([1, 201])('una lista de %i canciones que cabe entera no dice que haya más', async (size) => {
+    const result = await resolve(PLAYLIST_URL, size, 200).tracks;
+
+    expect(result).toHaveLength(size);
+    expect(result.hasMore).toBeUndefined();
+  });
+
+  it.each([
+    ['una playlist', PLAYLIST_URL],
+    ['un álbum', ALBUM_URL],
+  ])('con MAX_QUEUE_SIZE=0 lee %s entera', async (_case, url) => {
+    const { tracks, getPlaylist } = resolve(url, 1000, 0);
+
+    const result = await tracks;
+    expect(result).toHaveLength(1000);
+    expect(result.hasMore).toBeUndefined();
+    expect(getPlaylist).toHaveBeenCalledWith(expect.any(String), {});
   });
 });

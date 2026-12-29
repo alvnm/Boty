@@ -26,6 +26,7 @@ const client = createClient();
 const musicService = new YTMusicService({
   cookies: config.YTMUSIC_COOKIES,
   cookiesFile: config.YTMUSIC_COOKIES_FILE,
+  maxQueueSize: config.MAX_QUEUE_SIZE,
 });
 
 const queueManager = new QueueManager({

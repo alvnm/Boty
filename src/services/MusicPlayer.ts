@@ -12,7 +12,13 @@ import type { Queue } from '@/structures/Queue.js';
 import type { QueueManager } from './QueueManager.js';
 import type { VoiceConnectionManager } from './VoiceConnectionManager.js';
 import { Presence, type Activity } from './Presence.js';
-import { MusicError, toMusicError, type IMusicService, type TrackAudio } from './YTMusicService.js';
+import {
+  MusicError,
+  toMusicError,
+  type IMusicService,
+  type ResolvedTracks,
+  type TrackAudio,
+} from './YTMusicService.js';
 import { formatTrackDuration } from '@/utils/format.js';
 
 export interface MusicPlayerOptions {
@@ -29,9 +35,10 @@ export interface MusicPlayerOptions {
 export type AddResult =
   /**
    * `track` es la primera que entró y `position` la suya en /queue (0 es la actual).
-   * `added` puede ser menor que `total` si no cabían todas.
+   * `added` puede ser menor que `total` si no cabían todas. Con `hasMore`, la lista no se leyó
+   * entera: `total` son solo las leídas y quedaron canciones fuera.
    */
-  | { status: 'added'; track: QueueTrack; position: number; added: number; total: number }
+  | { status: 'added'; track: QueueTrack; position: number; added: number; total: number; hasMore?: boolean }
   | { status: 'full' | 'not-found' | 'cancelled' };
 
 /** Por qué se cierra una sesión */
@@ -109,7 +116,7 @@ export class MusicPlayer {
    * Resuelve una petición y añade sus canciones, en su orden. Las búsquedas van en
    * paralelo, pero entran en la cola en el orden en que se pidieron.
    */
-  add(guild: Guild, resolve: () => Promise<QueueTrack[]>, { next = false } = {}): Promise<AddResult> {
+  add(guild: Guild, resolve: () => Promise<ResolvedTracks>, { next = false } = {}): Promise<AddResult> {
     const guildId = guild.id;
     const session = this.session(guildId);
     session.guild = guild;
@@ -132,7 +139,7 @@ export class MusicPlayer {
 
         this.syncPreparation(guildId);
         const position = queue.upcoming.findIndex((t) => t.id === track.id) + 1;
-        return { status: 'added', track, position, added, total: tracks.length };
+        return { status: 'added', track, position, added, total: tracks.length, hasMore: tracks.hasMore };
       })
       .finally(() => {
         session.pendingAdds--;
