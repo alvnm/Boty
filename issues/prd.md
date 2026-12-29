@@ -294,7 +294,7 @@ No se pasa de fase hasta que sus pruebas y su comprobación en Discord salgan bi
 ## Out of Scope
 
 - Spotify, SoundCloud y otras fuentes.
-- Comandos nuevos: mezclar, quitar, mover, avanzar dentro de la canción, letras.
+- Comandos nuevos: mover, avanzar dentro de la canción, letras. Quitar (`/remove`) y mezclar (`/shuffle`) entran en el alcance desde el 2026-12-29 (issue 035).
 - Reproducción automática de canciones relacionadas.
 - Rol de DJ y votaciones.
 - Botones o mensajes interactivos.

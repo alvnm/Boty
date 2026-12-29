@@ -10,6 +10,8 @@ import { nowPlayingData, createNowPlayingCommand } from './nowplaying.js';
 import { volumeData, createVolumeCommand } from './volume.js';
 import { loopData, createLoopCommand } from './loop.js';
 import { clearData, createClearCommand } from './clear.js';
+import { removeData, createRemoveCommand } from './remove.js';
+import { shuffleData, createShuffleCommand } from './shuffle.js';
 
 /** /play es el que más pide: con sus dependencias se crean todos los demás */
 export type MusicCommandDeps = PlayCommandDeps;
@@ -26,6 +28,8 @@ const COMMANDS = [
   { data: volumeData, create: createVolumeCommand },
   { data: loopData, create: createLoopCommand },
   { data: clearData, create: createClearCommand },
+  { data: removeData, create: createRemoveCommand },
+  { data: shuffleData, create: createShuffleCommand },
 ];
 
 /** Definiciones para registrar los slash commands, sin arrancar ningún servicio */

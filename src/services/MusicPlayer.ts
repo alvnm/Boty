@@ -30,6 +30,8 @@ export interface MusicPlayerOptions {
   hasListeners: (channelId: string) => boolean;
   /** Margen sin nada sonando antes de salir */
   idleTimeoutMs?: number;
+  /** Azar de /shuffle, en [0, 1) */
+  random?: () => number;
 }
 
 export type AddResult =
@@ -103,6 +105,7 @@ export class MusicPlayer {
   private readonly getChannel: MusicPlayerOptions['getChannel'];
   private readonly hasListeners: MusicPlayerOptions['hasListeners'];
   private readonly idleTimeoutMs: number;
+  private readonly random: () => number;
   private readonly sessions = new Map<string, Session>();
 
   constructor(options: MusicPlayerOptions) {
@@ -112,6 +115,7 @@ export class MusicPlayer {
     this.getChannel = options.getChannel;
     this.hasListeners = options.hasListeners;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000;
+    this.random = options.random ?? Math.random;
   }
 
   /**
@@ -190,6 +194,25 @@ export class MusicPlayer {
     this.halt(guildId, session);
     this.loadInBackground(guildId, session);
     return { current: queue.current };
+  }
+
+  /**
+   * Quita la pendiente de esa posición (1 = siguiente) y la devuelve; `null` si no existe.
+   * Un bloqueo pendiente se mantiene aunque se quite la canción que lo destapó: es de
+   * YouTube, no de ella.
+   */
+  remove(guildId: string, position: number): QueueTrack | null {
+    const removed = this.queueManager.getQueue(guildId).removeAt(position);
+    if (removed) this.syncPreparation(guildId);
+    return removed;
+  }
+
+  /** Baraja las pendientes y devuelve cuántas son */
+  shuffle(guildId: string): number {
+    const queue = this.queueManager.getQueue(guildId);
+    queue.shuffle(this.random);
+    this.syncPreparation(guildId);
+    return queue.length;
   }
 
   /** Quita las pendientes y devuelve cuántas eran */

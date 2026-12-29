@@ -88,7 +88,7 @@ interface SentMessage {
   embeds?: { description?: string }[];
 }
 
-function setup({ loop = 'off' as LoopMode } = {}) {
+function setup({ loop = 'off' as LoopMode, random = undefined as (() => number) | undefined } = {}) {
   const messages: SentMessage[] = [];
   /** Audios pedidos, en orden; `manual` deja sin resolver los de esos títulos */
   const opened: { title: string; stream: PassThrough; result: ReturnType<typeof deferred<TrackAudio>> }[] = [];
@@ -129,6 +129,7 @@ function setup({ loop = 'off' as LoopMode } = {}) {
     voiceManager: voiceManager as unknown as VoiceConnectionManager,
     musicService,
     hasListeners: () => true,
+    random,
     getChannel: async () =>
       ({
         isTextBased: () => true,
@@ -1200,5 +1201,269 @@ describe('cierre de sesión', () => {
 
     expect(context.queueManager.getAllStates().size).toBe(0);
     expect(context.voiceManager.disconnect).toHaveBeenCalledWith('guild-2');
+  });
+});
+
+const upcomingTitles = (queue: { upcoming: readonly QueueTrack[] }) => queue.upcoming.map((t) => t.title);
+
+describe('quitar una pendiente', () => {
+  it('quitar la siguiente preparada descarta su audio, prepara la nueva y suena esta', async () => {
+    const { start, musicPlayer, player, queue, stream, openedTitles, listen } = setup();
+    await start('a', 'b', 'c');
+    await listen(70_000);
+    const prepared = stream('b');
+
+    expect(musicPlayer.remove(GUILD.id, 1)?.title).toBe('b');
+    await flush();
+
+    expect(prepared.destroyed).toBe(true);
+    expect(openedTitles()).toEqual(['a', 'b', 'c']);
+    expect(player.played).toEqual(['a']);
+    player.end();
+    await flush();
+    expect(player.played).toEqual(['a', 'c']);
+    expect(openedTitles()).toEqual(['a', 'b', 'c']);
+    expect(upcomingTitles(queue)).toEqual([]);
+  });
+
+  it('antes del margen no abre nada y prepara la nueva siguiente a su tiempo', async () => {
+    const { start, musicPlayer, openedTitles, listen } = setup();
+    await start('a', 'b', 'c');
+    await listen(50_000);
+
+    musicPlayer.remove(GUILD.id, 1);
+    await listen(19_000);
+    expect(openedTitles()).toEqual(['a']);
+
+    await listen(1_000);
+    expect(openedTitles()).toEqual(['a', 'c']);
+  });
+
+  it('quitar otra que no es la siguiente conserva el audio preparado', async () => {
+    const { start, musicPlayer, stream, openedTitles, listen } = setup();
+    await start('a', 'b', 'c');
+    await listen(70_000);
+
+    musicPlayer.remove(GUILD.id, 2);
+    await flush();
+
+    expect(stream('b').destroyed).toBe(false);
+    expect(openedTitles()).toEqual(['a', 'b']);
+  });
+
+  it('una posición inexistente devuelve null sin tocar la cola ni el audio preparado', async () => {
+    const { start, musicPlayer, queue, stream, openedTitles, listen } = setup();
+    await start('a', 'b');
+    await listen(70_000);
+
+    expect(musicPlayer.remove(GUILD.id, 2)).toBeNull();
+    await flush();
+
+    expect(upcomingTitles(queue)).toEqual(['b']);
+    expect(stream('b').destroyed).toBe(false);
+    expect(openedTitles()).toEqual(['a', 'b']);
+  });
+
+  it('con la misma pista repetida, quitar una copia conserva el audio si la siguiente sigue siendo ella', async () => {
+    const { musicPlayer, player, opened, listen, openedTitles } = setup();
+    const repeated = track('b');
+    for (const item of [track('a'), repeated, repeated, track('c')]) await musicPlayer.add(GUILD, async () => [item]);
+    await musicPlayer.play(GUILD);
+    await listen(70_000);
+
+    musicPlayer.remove(GUILD.id, 1);
+    await flush();
+    expect(opened[1]!.stream.destroyed).toBe(false);
+    player.end();
+    await flush();
+
+    expect(player.played).toEqual(['a', 'b']);
+    expect(openedTitles()).toEqual(['a', 'b']);
+  });
+
+  it('durante la espera del reintento no corta el reintento ni pide la quitada', async () => {
+    const { musicPlayer, openAudio, player, openedTitles, start } = setup();
+    openAudio.mockRejectedValueOnce(new MusicError('temporal'));
+    await start('a', 'b', 'c');
+
+    musicPlayer.remove(GUILD.id, 1);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(player.played).toEqual(['a']);
+    expect(openedTitles()).toEqual(['a']);
+  });
+
+  it('en bucle de pista la siguiente sigue siendo la actual: no descarta nada', async () => {
+    const { start, musicPlayer, stream, openedTitles, listen } = setup({ loop: 'track' });
+    await start('a', 'b');
+    await listen(70_000);
+    const prepared = stream('a');
+
+    musicPlayer.remove(GUILD.id, 1);
+    await flush();
+
+    expect(prepared.destroyed).toBe(false);
+    expect(openedTitles()).toEqual(['a', 'a']);
+  });
+
+  it('en bucle de cola, al quitar la única pendiente se prepara la actual y la quitada no vuelve', async () => {
+    const { start, musicPlayer, player, stream, listen } = setup({ loop: 'queue' });
+    await start('a', 'b');
+    await listen(70_000);
+    const prepared = stream('b');
+
+    musicPlayer.remove(GUILD.id, 1);
+    await flush();
+    player.end();
+    await flush();
+
+    expect(prepared.destroyed).toBe(true);
+    expect(player.played).toEqual(['a', 'a']);
+  });
+
+  it('tras la parada por tres fallos no pide audio', async () => {
+    const { start, musicPlayer, openAudio, queue } = setup();
+    for (let i = 0; i < 3; i++) openAudio.mockRejectedValueOnce(new MusicError('definitivo'));
+    await start('a', 'b', 'c', 'd', 'e');
+    await flush();
+    const calls = openAudio.mock.calls.length;
+
+    musicPlayer.remove(GUILD.id, 1);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(queue.current?.title).toBe('d');
+    expect(upcomingTitles(queue)).toEqual([]);
+    expect(openAudio).toHaveBeenCalledTimes(calls);
+  });
+});
+
+describe('quitar con un bloqueo de YouTube', () => {
+  /** `a` suena y YouTube bloquea la preparación de `b` */
+  async function blockedWhilePreparing() {
+    const context = setup();
+    const original = context.openAudio.getMockImplementation()!;
+    context.openAudio.mockImplementationOnce(original);
+    context.openAudio.mockRejectedValueOnce(new MusicError('bloqueo'));
+    await context.start('a', 'b', 'c');
+    await context.listen(70_000);
+    return context;
+  }
+
+  it('quitar la canción cuya preparación se bloqueó no provoca otra petición: se detiene en la nueva', async () => {
+    const { musicPlayer, player, queue, openAudio, messages } = await blockedWhilePreparing();
+
+    musicPlayer.remove(GUILD.id, 1);
+    await flush();
+    player.end();
+    await flush();
+
+    expect(openAudio).toHaveBeenCalledTimes(2);
+    expect(player.played).toEqual(['a']);
+    expect(queue.current?.title).toBe('c');
+    expect(messages.find((m) => m.content)?.content).toContain('**c**');
+  });
+
+  it('detenida por el bloqueo, quitar no pide nada y /resume reintenta la actual', async () => {
+    const { musicPlayer, player, openAudio } = await blockedWhilePreparing();
+    player.end();
+    await flush();
+
+    musicPlayer.remove(GUILD.id, 1);
+    await flush();
+    expect(openAudio).toHaveBeenCalledTimes(2);
+
+    musicPlayer.resume(GUILD.id);
+    await flush();
+    expect(player.played).toEqual(['a', 'b']);
+  });
+});
+
+describe('mezclar las pendientes', () => {
+  // Con azar 0, [b, c, d] queda [c, d, b]; rozando el 1, no cambia
+  const rotate = () => 0;
+  const keep = () => 0.999999;
+
+  it('descarta el audio preparado si cambia la siguiente y suena la que muestra la cola', async () => {
+    const { start, musicPlayer, player, queue, stream, openedTitles, listen } = setup({ random: rotate });
+    await start('a', 'b', 'c', 'd');
+    await listen(70_000);
+    const prepared = stream('b');
+
+    expect(musicPlayer.shuffle(GUILD.id)).toBe(3);
+    await flush();
+
+    expect(upcomingTitles(queue)).toEqual(['c', 'd', 'b']);
+    expect(prepared.destroyed).toBe(true);
+    expect(player.played).toEqual(['a']);
+    expect(openedTitles()).toEqual(['a', 'b', 'c']);
+    player.end();
+    await flush();
+    expect(player.played).toEqual(['a', 'c']);
+    expect(openedTitles()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('conserva el audio preparado si la siguiente no cambia', async () => {
+    const { start, musicPlayer, stream, openedTitles, listen } = setup({ random: keep });
+    await start('a', 'b', 'c', 'd');
+    await listen(70_000);
+
+    musicPlayer.shuffle(GUILD.id);
+    await flush();
+
+    expect(stream('b').destroyed).toBe(false);
+    expect(openedTitles()).toEqual(['a', 'b']);
+  });
+
+  it.each([[['a']], [['a', 'b']]])('con menos de dos pendientes (%j) no toca el audio preparado', async (titles) => {
+    const { start, musicPlayer, opened, listen } = setup({ random: rotate });
+    await start(...titles);
+    await listen(70_000);
+
+    expect(musicPlayer.shuffle(GUILD.id)).toBe(titles.length - 1);
+    await flush();
+
+    expect(opened).toHaveLength(titles.length);
+    expect(opened.every((o) => !o.stream.destroyed)).toBe(true);
+  });
+
+  it('en bucle de pista no descarta la actual preparada', async () => {
+    const { start, musicPlayer, stream, listen } = setup({ loop: 'track', random: rotate });
+    await start('a', 'b', 'c');
+    await listen(70_000);
+
+    musicPlayer.shuffle(GUILD.id);
+    await flush();
+
+    expect(stream('a').destroyed).toBe(false);
+  });
+
+  it('en bucle de cola, la actual se suma al final de la mezcla al terminar', async () => {
+    const { start, musicPlayer, player, queue } = setup({ loop: 'queue', random: rotate });
+    await start('a', 'b', 'c', 'd');
+
+    musicPlayer.shuffle(GUILD.id);
+    player.end();
+    await flush();
+
+    expect(player.played).toEqual(['a', 'c']);
+    expect(upcomingTitles(queue)).toEqual(['d', 'b', 'a']);
+  });
+
+  it('tras bloquearse la preparación, no provoca otra petición', async () => {
+    const context = setup({ random: rotate });
+    const original = context.openAudio.getMockImplementation()!;
+    context.openAudio.mockImplementationOnce(original);
+    context.openAudio.mockRejectedValueOnce(new MusicError('bloqueo'));
+    await context.start('a', 'b', 'c', 'd');
+    await context.listen(70_000);
+
+    context.musicPlayer.shuffle(GUILD.id);
+    await context.listen(5_000);
+    context.player.end();
+    await flush();
+
+    expect(context.openAudio).toHaveBeenCalledTimes(2);
+    expect(context.queue.current?.title).toBe('c');
+    expect(context.musicPlayer.isStoppedByBlock(GUILD.id)).toBe(true);
   });
 });

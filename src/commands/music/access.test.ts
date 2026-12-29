@@ -61,6 +61,8 @@ function setup() {
     pause: vi.spyOn(musicPlayer, 'pause'),
     resume: vi.spyOn(musicPlayer, 'resume'),
     clear: vi.spyOn(musicPlayer, 'clear'),
+    remove: vi.spyOn(musicPlayer, 'remove'),
+    shuffle: vi.spyOn(musicPlayer, 'shuffle'),
     setVolume: vi.spyOn(musicPlayer, 'setVolume'),
     setLoopMode: vi.spyOn(musicPlayer, 'setLoopMode'),
   };
@@ -157,12 +159,14 @@ const ACTING: {
   { name: '/pause', command: 'pause', spy: 'pause' },
   { name: '/resume', command: 'resume', spy: 'resume' },
   { name: '/clear', command: 'clear', spy: 'clear' },
+  { name: '/remove', command: 'remove', options: { integer: 1 }, spy: 'remove' },
+  { name: '/shuffle', command: 'shuffle', spy: 'shuffle' },
   { name: '/volume nivel', command: 'volume', options: { integer: 50 }, spy: 'setVolume' },
   { name: '/loop modo', command: 'loop', options: { string: 'track' }, spy: 'setLoopMode' },
   { name: '/play', command: 'play', options: { string: 'cancion' }, spy: 'add' },
 ];
 
-describe('los ocho comandos que actúan', () => {
+describe('los diez comandos que actúan', () => {
   it.each(ACTING)(
     '$name desde otro canal se rechaza en efímero y no cambia nada',
     async ({ command, options, spy }) => {
@@ -307,6 +311,21 @@ describe('cola conservada tras un fallo de conexión', () => {
     }
   });
 
+  it.each([
+    ['remove', ['Canción 3']],
+    ['shuffle', ['Canción 2', 'Canción 3']],
+  ])('/%s edita las pendientes sin traer al bot', async (command, upcoming) => {
+    const { voiceManager, snapshot, run } = await failedConnection();
+    voiceManager.connect.mockClear();
+    const before = snapshot();
+
+    await run(command, OTHER_CHANNEL, { integer: 1 });
+
+    const after = snapshot();
+    expect({ ...after, upcoming: [...after.upcoming].sort() }).toEqual({ ...before, upcoming });
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+  });
+
   it.each(['stop', 'clear'])('/%s de alguien fuera de voz se rechaza y la cola sigue', async (command) => {
     const { snapshot, run } = await failedConnection();
     const before = snapshot();
@@ -365,5 +384,70 @@ describe('/resume al traer al bot a un canal lleno', () => {
     await run('resume', BOT_CHANNEL, {}, FULL);
 
     expect(spies.resume).toHaveBeenCalledOnce();
+  });
+});
+
+/** Título y descripción del primer embed de una respuesta */
+const embedOf = (reply: Reply) => reply.embeds![0]!.toJSON() as { title?: string; description?: string };
+
+describe('respuestas de /remove', () => {
+  it('quita la de esa posición y dice cuál era', async () => {
+    const { snapshot, run } = setup();
+
+    const [reply] = await run('remove', BOT_CHANNEL, { integer: 2 });
+
+    expect(reply.flags).toBeUndefined();
+    expect(embedOf(reply).title).toContain('quitada');
+    expect(embedOf(reply).description).toContain('Canción 3');
+    expect(snapshot().upcoming).toEqual(['Canción 2']);
+  });
+
+  it('una posición inexistente da un error efímero sin alterar la cola', async () => {
+    const { snapshot, run } = setup();
+    const before = snapshot();
+
+    const [reply] = await run('remove', BOT_CHANNEL, { integer: 3 });
+
+    expect(reply.flags).toBe(MessageFlags.Ephemeral);
+    expect(reply.content).toContain('Posición inválida. Hay 2 canción(es) pendientes');
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('recorta los títulos y autores largos como /queue', async () => {
+    const { queueManager, run } = setup();
+    queueManager.getQueue('guild-1').insertNext({ ...song(4), title: 't'.repeat(5000), author: 'u'.repeat(5000) });
+
+    const [reply] = await run('remove', BOT_CHANNEL, { integer: 1 });
+
+    expect(embedOf(reply).description).toContain(`${'t'.repeat(99)}…`);
+    expect(embedOf(reply).description!.length).toBeLessThan(300);
+  });
+});
+
+describe('respuestas de /shuffle', () => {
+  it('dice cuántas ha mezclado y cuál suena después', async () => {
+    const { queueManager, run } = setup();
+
+    const [reply] = await run('shuffle', BOT_CHANNEL);
+
+    expect(reply.flags).toBeUndefined();
+    expect(embedOf(reply).title).toContain('mezclada');
+    expect(embedOf(reply).description).toContain('**2** canciones');
+    expect(embedOf(reply).description).toContain(queueManager.getQueue('guild-1').upcoming[0]!.title);
+  });
+
+  it.each([
+    [0, 'No hay canciones pendientes'],
+    [1, 'Solo hay una canción pendiente'],
+  ])('con %i pendiente(s) lo explica en efímero', async (pending, message) => {
+    const { queueManager, spies, run } = setup();
+    const queue = queueManager.getQueue('guild-1');
+    while (queue.length > pending) queue.removeAt(1);
+
+    const [reply] = await run('shuffle', BOT_CHANNEL);
+
+    expect(reply.flags).toBe(MessageFlags.Ephemeral);
+    expect(reply.content).toContain(message);
+    expect(spies.shuffle).not.toHaveBeenCalled();
   });
 });

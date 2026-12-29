@@ -24,6 +24,8 @@ describe('comandos de música', () => {
       'volume',
       'loop',
       'clear',
+      'remove',
+      'shuffle',
     ]);
   });
 

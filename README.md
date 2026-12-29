@@ -3,7 +3,7 @@
 Bot de música para Discord que reproduce canciones, playlists y álbumes de YouTube y YouTube Music. Está escrito en TypeScript con [discord.js](https://discord.js.org) y se maneja con slash commands.
 
 - Busca por texto, con autocompletado, o acepta enlaces directos.
-- Mantiene una cola independiente por servidor, con bucle y volumen.
+- Mantiene una cola independiente por servidor, con bucle, volumen y la posibilidad de quitar o mezclar canciones.
 - Prepara la siguiente canción antes de que acabe la actual para reducir la espera.
 - Reintenta los fallos temporales, salta las canciones no disponibles y se recupera de los cortes de voz.
 - Se pausa cuando se queda solo y sale del canal si nadie vuelve.
@@ -134,9 +134,11 @@ Puede pedir autorización. Con linger activo, el arranque sin red es el caso que
 | `/volume [nivel]` | Muestra el volumen o lo cambia (0-100). |
 | `/loop [modo]` | Muestra el bucle o lo cambia: apagado, pista actual o toda la cola. |
 | `/clear` | Vacía la cola sin cortar la canción actual. |
+| `/remove position` | Quita una canción pendiente por su posición en `/queue` (1 es la siguiente). |
+| `/shuffle` | Mezcla las canciones pendientes sin cortar la actual. |
 | `/ping` | Muestra la latencia del bot. |
 
-Para controlar la música hay que estar en el mismo canal de voz que el bot. Si el bot no está en ningún canal pero conserva la cola (por ejemplo, tras un fallo al conectar), `/stop` y `/clear` se pueden usar desde cualquier canal de voz, sin traerlo. Consultar la cola, la canción actual, el volumen o el bucle se puede hacer desde cualquier sitio del servidor.
+Para controlar la música hay que estar en el mismo canal de voz que el bot. Si el bot no está en ningún canal pero conserva la cola (por ejemplo, tras un fallo al conectar), `/stop`, `/clear`, `/remove` y `/shuffle` se pueden usar desde cualquier canal de voz, sin traerlo. Consultar la cola, la canción actual, el volumen o el bucle se puede hacer desde cualquier sitio del servidor.
 
 ### Enlaces admitidos
 

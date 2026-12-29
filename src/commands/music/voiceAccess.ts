@@ -31,7 +31,7 @@ export type VoiceDecision = { allowed: true; bringTo?: string } | { allowed: fal
  * Decide si quien usa el comando puede controlar al bot.
  * - Con el bot en un canal: solo quien esté en ese mismo canal.
  * - Sin canal: solo /play (o /resume, si hay algo que continuar) puede traerlo, al canal de quien lo pide.
- *   /stop y /clear actúan sobre una cola conservada sin traerlo.
+ *   /stop, /clear, /remove y /shuffle actúan sobre una cola conservada sin traerlo.
  */
 export function decideVoiceAccess({
   userChannelId,

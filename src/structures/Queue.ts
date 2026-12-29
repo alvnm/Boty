@@ -109,6 +109,27 @@ export class Queue {
     return target;
   }
 
+  /**
+   * Quita la pendiente de esa posición (1 = siguiente) y la devuelve.
+   * Devuelve `null`, sin alterar nada, si la posición no existe.
+   */
+  removeAt(position: number): QueueTrack | null {
+    const target = this._upcoming[position - 1];
+    if (!target) return null;
+
+    this._upcoming.splice(position - 1, 1);
+    return target;
+  }
+
+  /** Baraja las pendientes (Fisher-Yates); `random` devuelve valores en [0, 1) */
+  shuffle(random: () => number = Math.random): void {
+    const tracks = this._upcoming;
+    for (let i = tracks.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!];
+    }
+  }
+
   /** Quita las pendientes y devuelve cuántas eran */
   clearUpcoming(): number {
     return this._upcoming.splice(0).length;

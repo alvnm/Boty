@@ -177,3 +177,60 @@ describe('vaciar y reiniciar', () => {
     expect(queue.isEmpty).toBe(true);
   });
 });
+
+describe('quitar una pendiente (1 = siguiente)', () => {
+  it.each([
+    [1, 'b', ['c', 'd']],
+    [2, 'c', ['b', 'd']],
+    [3, 'd', ['b', 'c']],
+  ])('posición %i', (position, removed, rest) => {
+    const queue = queueWith(['a', 'b', 'c', 'd'], { loop: 'queue' });
+
+    expect(queue.removeAt(position)?.title).toBe(removed);
+    expect(current(queue)).toBe('a');
+    expect(upcoming(queue)).toEqual(rest);
+  });
+
+  it.each([0, 3, -1, 1.5])('la posición inexistente %s no altera la cola', (position) => {
+    const queue = queueWith(['a', 'b', 'c']);
+
+    expect(queue.removeAt(position)).toBeNull();
+    expect(upcoming(queue)).toEqual(['b', 'c']);
+  });
+});
+
+describe('mezclar las pendientes', () => {
+  /** Devuelve los valores en orden, como haría `Math.random` */
+  const sequence =
+    (...values: number[]) =>
+    () =>
+      values.shift()!;
+
+  it('baraja según el azar recibido, sin tocar la actual', () => {
+    const queue = queueWith(['a', 'b', 'c', 'd']);
+
+    queue.shuffle(sequence(0, 0));
+
+    expect(current(queue)).toBe('a');
+    expect(upcoming(queue)).toEqual(['c', 'd', 'b']);
+  });
+
+  it.each([0, 0.3, 0.7, 0.999999])('con azar %s no pierde ni repite ninguna', (value) => {
+    const titles = ['b', 'c', 'd', 'e', 'f', 'g'];
+    const queue = queueWith(['a', ...titles]);
+
+    queue.shuffle(() => value);
+
+    expect(upcoming(queue).sort()).toEqual(titles);
+    expect(current(queue)).toBe('a');
+  });
+
+  it.each([[[]], [['a']], [['a', 'b']]])('con menos de dos pendientes (%j) no cambia nada', (titles) => {
+    const queue = queueWith(titles);
+
+    queue.shuffle(() => 0);
+
+    expect(current(queue)).toBe(titles[0] ?? null);
+    expect(upcoming(queue)).toEqual(titles.slice(1));
+  });
+});
