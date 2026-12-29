@@ -119,6 +119,8 @@ Se admiten un export Netscape (`cookies.txt`) o el formato `nombre=valor; nombre
 
 No hay paso de compilación: `tsx` ejecuta el TypeScript directamente.
 
+GitHub Actions (`.github/workflows/ci.yml`) ejecuta en cada push y pull request `npm ci`, los tipos, el lint, las pruebas y `npx prettier --check src`.
+
 ### Estructura
 
 ```text
