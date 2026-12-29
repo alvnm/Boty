@@ -16,7 +16,7 @@ export const stopData = new SlashCommandBuilder()
 
 async function execute(deps: StopCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
-  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false, editsQueue: true }))) return;
   const state = deps.queueManager.getState(guildId);
 
   if (!state.voiceState.connected && !state.connecting && state.queue.isEmpty && !deps.musicPlayer.isBusy(guildId)) {

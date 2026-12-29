@@ -1,6 +1,6 @@
 // ===== PRUEBAS: CADA COMANDO APLICA EL CONTROL DE ACCESO (SIN DISCORD NI RED) =====
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction, type Guild } from 'discord.js';
 import { createMusicCommands } from '@/commands/music/index.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -25,21 +25,23 @@ function song(n: number) {
 
 function setup() {
   const queueManager = new QueueManager();
+  const voiceManager = {
+    getPlayer: () => undefined,
+    connect: vi.fn(async () => {
+      throw new Error('sin voz');
+    }),
+    disconnect: vi.fn(async () => {}),
+  };
+  const musicService = {
+    search: vi.fn(async () => [song(9)]),
+    resolveUrl: vi.fn(async () => [song(9)]),
+    suggest: vi.fn(async () => []),
+    openAudio: vi.fn((): Promise<never> => new Promise(() => {})),
+  };
   const musicPlayer = new MusicPlayer({
     queueManager,
-    voiceManager: {
-      getPlayer: () => undefined,
-      connect: vi.fn(async () => {
-        throw new Error('sin voz');
-      }),
-      disconnect: vi.fn(async () => {}),
-    } as unknown as VoiceConnectionManager,
-    musicService: {
-      search: vi.fn(async () => [song(9)]),
-      resolveUrl: vi.fn(async () => [song(9)]),
-      suggest: vi.fn(async () => []),
-      openAudio: vi.fn(() => new Promise(() => {})),
-    } as unknown as IMusicService,
+    voiceManager: voiceManager as unknown as VoiceConnectionManager,
+    musicService: musicService as unknown as IMusicService,
     hasListeners: () => true,
     getChannel: async () => null,
   });
@@ -112,7 +114,7 @@ function setup() {
     return replies;
   };
 
-  return { queueManager, musicPlayer, spies, snapshot, run };
+  return { queueManager, musicPlayer, musicService, voiceManager, spies, snapshot, run };
 }
 
 beforeEach(() => {
@@ -243,5 +245,85 @@ describe('bot desconectado', () => {
     // Sin nada en cola no hay nada que continuar, así que no se trae al bot
     expect(reply.content).toContain('/play');
     expect(queueManager.getState('guild-1').voiceState.channelId).toBeUndefined();
+  });
+});
+
+describe('cola conservada tras un fallo de conexión', () => {
+  /** La conexión falla de verdad: queda la cola, el canal anterior y ninguna conexión */
+  async function failedConnection() {
+    const context = setup();
+    context.queueManager.getState('guild-1').updateVoiceState({ connected: false });
+    context.musicService.openAudio.mockRejectedValueOnce(new Error('sin audio'));
+    await context.musicPlayer.play({ id: 'guild-1' } as Guild);
+    return context;
+  }
+
+  it('/stop vacía la cola y cierra la sesión sin traer al bot', async () => {
+    const { queueManager, voiceManager, run } = await failedConnection();
+    voiceManager.connect.mockClear();
+
+    const [reply] = await run('stop', OTHER_CHANNEL);
+
+    expect(reply.embeds?.[0].toJSON().title).toContain('detenida');
+    expect(queueManager.hasState('guild-1')).toBe(false);
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+  });
+
+  it('/clear quita las pendientes y conserva la actual sin traer al bot', async () => {
+    const { voiceManager, snapshot, run } = await failedConnection();
+    voiceManager.connect.mockClear();
+    const before = snapshot();
+
+    const [reply] = await run('clear', OTHER_CHANNEL);
+
+    expect(reply.embeds?.[0].toJSON().title).toContain('Cola limpiada');
+    expect(snapshot()).toEqual({ ...before, upcoming: [] });
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+  });
+
+  it('/stop no deja temporizadores pendientes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { run } = await failedConnection();
+
+      await run('stop', OTHER_CHANNEL);
+
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['stop', 'clear'])('/%s de alguien fuera de voz se rechaza y la cola sigue', async (command) => {
+    const { snapshot, run } = await failedConnection();
+    const before = snapshot();
+
+    const [reply] = await run(command, null);
+
+    expect(reply.flags).toBe(MessageFlags.Ephemeral);
+    expect(reply.content).toContain('Debes estar en un canal de voz');
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('/skip sigue pidiendo /play y no toca la cola', async () => {
+    const { snapshot, run } = await failedConnection();
+    const before = snapshot();
+
+    const [reply] = await run('skip', OTHER_CHANNEL);
+
+    expect(reply.content).toContain('/play');
+    expect(snapshot()).toEqual(before);
+  });
+
+  it.each(['stop', 'clear'])('/%s sin cola ni conexión responde como antes y no crea estado', async (command) => {
+    const { queueManager, voiceManager, run } = setup();
+    queueManager.deleteState('guild-1');
+
+    const [reply] = await run(command, OTHER_CHANNEL);
+
+    expect(reply.flags).toBe(MessageFlags.Ephemeral);
+    expect(reply.content).toContain('No estoy en ningún canal de voz');
+    expect(queueManager.hasState('guild-1')).toBe(false);
+    expect(voiceManager.connect).not.toHaveBeenCalled();
   });
 });

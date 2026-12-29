@@ -16,7 +16,7 @@ export const clearData = new SlashCommandBuilder()
 
 async function execute(deps: ClearCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
-  if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: false, editsQueue: true }))) return;
   const queue = deps.queueManager.getQueue(guildId);
 
   if (queue.length === 0) {

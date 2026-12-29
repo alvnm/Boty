@@ -14,7 +14,7 @@ function setup(level: number | null) {
     updateVoiceState: vi.fn(),
   };
   const command = createVolumeCommand({
-    queueManager: { getState: () => state } as never,
+    queueManager: { hasState: () => true, getState: () => state } as never,
     musicPlayer: { setVolume, isBusy: () => false } as never,
   });
 

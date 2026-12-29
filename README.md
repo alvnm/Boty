@@ -63,7 +63,7 @@ Al conectarse registra los slash commands de forma global. Con `NODE_ENV=product
 | `/clear` | Vacía la cola sin cortar la canción actual. |
 | `/ping` | Muestra la latencia del bot. |
 
-Para controlar la música hay que estar en el mismo canal de voz que el bot. Consultar la cola, la canción actual, el volumen o el bucle se puede hacer desde cualquier sitio del servidor.
+Para controlar la música hay que estar en el mismo canal de voz que el bot. Si el bot no está en ningún canal pero conserva la cola (por ejemplo, tras un fallo al conectar), `/stop` y `/clear` se pueden usar desde cualquier canal de voz, sin traerlo. Consultar la cola, la canción actual, el volumen o el bucle se puede hacer desde cualquier sitio del servidor.
 
 ### Enlaces admitidos
 

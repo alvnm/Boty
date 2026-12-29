@@ -25,15 +25,19 @@ export type VoiceDecision = { allowed: true; bringTo?: string } | { allowed: fal
  * Decide si quien usa el comando puede controlar al bot.
  * - Con el bot en un canal: solo quien esté en ese mismo canal.
  * - Sin canal: solo /play (o /resume, si hay algo que continuar) puede traerlo, al canal de quien lo pide.
+ *   /stop y /clear actúan sobre una cola conservada sin traerlo.
  */
 export function decideVoiceAccess({
   userChannelId,
   botChannelId,
   canBring,
+  hasQueueToEdit = false,
 }: {
   userChannelId: string | null;
   botChannelId?: string;
   canBring: boolean;
+  /** El comando solo cambia la cola y hay cola que cambiar */
+  hasQueueToEdit?: boolean;
 }): VoiceDecision {
   if (!userChannelId) {
     return {
@@ -46,6 +50,7 @@ export function decideVoiceAccess({
 
   if (!botChannelId) {
     if (canBring) return { allowed: true, bringTo: userChannelId };
+    if (hasQueueToEdit) return { allowed: true };
     return {
       allowed: false,
       message: '❌ No estoy en ningún canal de voz. Usa `/play` para traerme al tuyo.',
@@ -74,23 +79,25 @@ export interface VoiceAccessDeps {
 export async function guardVoiceAccess(
   interaction: ChatInputCommandInteraction,
   deps: VoiceAccessDeps,
-  { canBring }: { canBring: boolean },
+  { canBring, editsQueue = false }: { canBring: boolean; editsQueue?: boolean },
 ): Promise<boolean> {
   const guildId = interaction.guildId!;
-  const state = deps.queueManager.getState(guildId);
+  // Comprobar el acceso no crea el estado del servidor: solo se crea al traer al bot
+  const state = deps.queueManager.hasState(guildId) ? deps.queueManager.getState(guildId) : undefined;
   const userChannelId = (interaction.member as GuildMember | null)?.voice?.channel?.id ?? null;
 
   const decision = decideVoiceAccess({
     userChannelId,
     botChannelId: botChannelOf(
       {
-        connected: state.voiceState.connected,
-        connecting: state.connecting,
-        channelId: state.voiceState.channelId,
+        connected: state?.voiceState.connected ?? false,
+        connecting: state?.connecting ?? false,
+        channelId: state?.voiceState.channelId,
       },
       deps.musicPlayer.isBusy(guildId),
     ),
     canBring,
+    hasQueueToEdit: editsQueue && !!state && !state.queue.isEmpty,
   });
 
   if (!decision.allowed) {
@@ -98,6 +105,6 @@ export async function guardVoiceAccess(
     return false;
   }
 
-  if (decision.bringTo) state.updateVoiceState({ channelId: decision.bringTo });
+  if (decision.bringTo) deps.queueManager.getState(guildId).updateVoiceState({ channelId: decision.bringTo });
   return true;
 }
