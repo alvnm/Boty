@@ -1,37 +1,36 @@
 // ===== COMANDOS DE MÚSICA - EXPORTS =====
-import { playCommand } from './play.js';
-import { pauseCommand } from './pause.js';
-import { resumeCommand } from './resume.js';
-import { skipCommand } from './skip.js';
-import { stopCommand } from './stop.js';
-import { queueCommand } from './queue.js';
-import { nowPlayingCommand } from './nowplaying.js';
-import { volumeCommand } from './volume.js';
-import { loopCommand } from './loop.js';
-import { clearCommand } from './clear.js';
+import type { CommandModule } from '@/types/command.js';
+import { playData, createPlayCommand, type PlayCommandDeps } from './play.js';
+import { pauseData, createPauseCommand } from './pause.js';
+import { resumeData, createResumeCommand } from './resume.js';
+import { skipData, createSkipCommand } from './skip.js';
+import { stopData, createStopCommand } from './stop.js';
+import { queueData, createQueueCommand } from './queue.js';
+import { nowPlayingData, createNowPlayingCommand } from './nowplaying.js';
+import { volumeData, createVolumeCommand } from './volume.js';
+import { loopData, createLoopCommand } from './loop.js';
+import { clearData, createClearCommand } from './clear.js';
 
-export {
-  playCommand,
-  pauseCommand,
-  resumeCommand,
-  skipCommand,
-  stopCommand,
-  queueCommand,
-  nowPlayingCommand,
-  volumeCommand,
-  loopCommand,
-  clearCommand,
-};
+/** /play es el que más pide: con sus dependencias se crean todos los demás */
+export type MusicCommandDeps = PlayCommandDeps;
 
-export const musicCommands = [
-  playCommand,
-  pauseCommand,
-  resumeCommand,
-  skipCommand,
-  stopCommand,
-  queueCommand,
-  nowPlayingCommand,
-  volumeCommand,
-  loopCommand,
-  clearCommand,
+/** Cada comando una sola vez: de aquí salen el despliegue y el bot */
+const COMMANDS = [
+  { data: playData, create: createPlayCommand },
+  { data: pauseData, create: createPauseCommand },
+  { data: resumeData, create: createResumeCommand },
+  { data: skipData, create: createSkipCommand },
+  { data: stopData, create: createStopCommand },
+  { data: queueData, create: createQueueCommand },
+  { data: nowPlayingData, create: createNowPlayingCommand },
+  { data: volumeData, create: createVolumeCommand },
+  { data: loopData, create: createLoopCommand },
+  { data: clearData, create: createClearCommand },
 ];
+
+/** Definiciones para registrar los slash commands, sin arrancar ningún servicio */
+export const musicCommandData = COMMANDS.map(({ data }) => data);
+
+export function createMusicCommands(deps: MusicCommandDeps): CommandModule[] {
+  return COMMANDS.map(({ create }) => create(deps));
+}

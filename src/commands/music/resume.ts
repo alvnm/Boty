@@ -5,22 +5,16 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 
-interface ResumeCommandDeps {
+export interface ResumeCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: ResumeCommandDeps;
-
-export function injectResumeDeps(d: ResumeCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const resumeData = new SlashCommandBuilder()
   .setName('resume')
   .setDescription('Reanuda la reproducción pausada');
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: ResumeCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   const state = deps.queueManager.getState(guildId);
   // Sin canal (p. ej. tras un fallo de conexión) solo se puede continuar si hay algo en cola
@@ -60,4 +54,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   }
 }
 
-export const resumeCommand: CommandModule = { data, execute };
+export function createResumeCommand(deps: ResumeCommandDeps): CommandModule {
+  return {
+    data: resumeData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

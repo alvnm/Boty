@@ -11,14 +11,14 @@ import {
   type VoiceConnection,
 } from '@discordjs/voice';
 import type { ChatInputCommandInteraction, Client, Guild, TextChannel } from 'discord.js';
-import { voiceStateUpdateEvent, injectVoiceStateDeps, channelHasListeners } from '@/events/voiceStateUpdate.js';
+import { createVoiceStateUpdateEvent, channelHasListeners } from '@/events/voiceStateUpdate.js';
 import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { MusicError, type IMusicService } from '@/services/YTMusicService.js';
 import { createTrack } from '@/structures/Track.js';
-import { stopCommand, injectStopDeps } from '@/commands/music/stop.js';
-import { pauseCommand, injectPauseDeps } from '@/commands/music/pause.js';
+import { createStopCommand } from '@/commands/music/stop.js';
+import { createPauseCommand } from '@/commands/music/pause.js';
 
 vi.mock('@discordjs/voice', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@discordjs/voice')>();
@@ -97,9 +97,8 @@ function setup() {
 
   /** Ejecuta /stop desde `voz-A` y devuelve la respuesta */
   const stop = async () => {
-    injectStopDeps({ queueManager, musicPlayer });
     let reply: { embeds?: unknown[] } = {};
-    await stopCommand.execute({
+    await createStopCommand({ queueManager, musicPlayer }).execute({
       guildId: GUILD.id,
       member: { voice: { channel: { id: 'voz-A' } } },
       reply: async (value: { embeds?: unknown[] }) => { reply = value; },
@@ -107,7 +106,7 @@ function setup() {
     return reply;
   };
 
-  injectVoiceStateDeps({ queueManager, voiceManager, musicPlayer });
+  const voiceStateUpdateEvent = createVoiceStateUpdateEvent({ queueManager, voiceManager, musicPlayer });
   /** Quién queda en cada canal de voz */
   const listeners: Record<string, { user: { bot: boolean } }[]> = {
     'voz-A': [{ user: { bot: true } }, { user: { bot: false } }],
@@ -556,8 +555,7 @@ describe('presencia e inactividad', () => {
     await start();
     await leave();
 
-    injectPauseDeps({ queueManager, musicPlayer });
-    await pauseCommand.execute({
+    await createPauseCommand({ queueManager, musicPlayer }).execute({
       guildId: GUILD.id,
       member: { voice: { channel: { id: 'voz-A' } } },
       reply: async () => {},

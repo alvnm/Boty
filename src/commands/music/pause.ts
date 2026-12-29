@@ -5,22 +5,16 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 
-interface PauseCommandDeps {
+export interface PauseCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: PauseCommandDeps;
-
-export function injectPauseDeps(d: PauseCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const pauseData = new SlashCommandBuilder()
   .setName('pause')
   .setDescription('Pausa la reproducción actual');
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: PauseCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const state = deps.queueManager.getState(guildId);
@@ -61,4 +55,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   }
 }
 
-export const pauseCommand: CommandModule = { data, execute };
+export function createPauseCommand(deps: PauseCommandDeps): CommandModule {
+  return {
+    data: pauseData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

@@ -11,8 +11,8 @@ import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { YTMusicService } from '@/services/YTMusicService.js';
 import { readyEvent } from '@/events/ready.js';
-import { interactionCreateEvent } from '@/events/interactionCreate.js';
-import { voiceStateUpdateEvent, injectVoiceStateDeps, channelHasListeners } from '@/events/voiceStateUpdate.js';
+import { createInteractionCreateEvent } from '@/events/interactionCreate.js';
+import { createVoiceStateUpdateEvent, channelHasListeners } from '@/events/voiceStateUpdate.js';
 import { errorEvent, warnEvent, debugEvent } from '@/events/error.js';
 import { aplicarNivelLog } from '@/utils/logLevel.js';
 import { crearApagado } from '@/utils/apagado.js';
@@ -59,38 +59,10 @@ const musicPlayer: MusicPlayer = new MusicPlayer({
   idleTimeoutMs: config.VOICE_IDLE_TIMEOUT,
 });
 
-// ===== INYECCIÓN DE DEPENDENCIAS A COMANDOS =====
-const { injectPlayDeps } = await import('@/commands/music/play.js');
-injectPlayDeps({ musicService, queueManager, musicPlayer });
-
-const { injectPauseDeps } = await import('@/commands/music/pause.js');
-injectPauseDeps({ queueManager, musicPlayer });
-
-const { injectResumeDeps } = await import('@/commands/music/resume.js');
-injectResumeDeps({ queueManager, musicPlayer });
-
-const { injectSkipDeps } = await import('@/commands/music/skip.js');
-injectSkipDeps({ queueManager, musicPlayer });
-
-const { injectStopDeps } = await import('@/commands/music/stop.js');
-injectStopDeps({ queueManager, musicPlayer });
-
-const { injectQueueDeps } = await import('@/commands/music/queue.js');
-injectQueueDeps({ queueManager });
-
-const { injectNowPlayingDeps } = await import('@/commands/music/nowplaying.js');
-injectNowPlayingDeps({ queueManager, musicPlayer });
-
-const { injectVolumeDeps } = await import('@/commands/music/volume.js');
-injectVolumeDeps({ queueManager, musicPlayer });
-
-const { injectLoopDeps } = await import('@/commands/music/loop.js');
-injectLoopDeps({ queueManager, musicPlayer });
-
-const { injectClearDeps } = await import('@/commands/music/clear.js');
-injectClearDeps({ queueManager, musicPlayer });
-
 // ===== REGISTRO DE EVENTOS =====
+const interactionCreateEvent = createInteractionCreateEvent({ musicService, queueManager, musicPlayer });
+const voiceStateUpdateEvent = createVoiceStateUpdateEvent({ queueManager, voiceManager, musicPlayer });
+
 client.once(readyEvent.name, (...args) => readyEvent.execute(client, ...args));
 client.on(interactionCreateEvent.name, (...args) => interactionCreateEvent.execute(client, ...args));
 client.on(errorEvent.name, (...args) => errorEvent.execute(client, ...args));
@@ -99,7 +71,6 @@ if (config.LOG_LEVEL === 'debug') {
   client.on(debugEvent.name, (...args) => debugEvent.execute(client, ...args));
 }
 
-injectVoiceStateDeps({ queueManager, voiceManager, musicPlayer });
 client.on(voiceStateUpdateEvent.name, (...args) => voiceStateUpdateEvent.execute(client, ...args));
 
 // ===== MANEJO DE ERRORES GLOBALES =====

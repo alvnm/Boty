@@ -5,22 +5,16 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 
-interface StopCommandDeps {
+export interface StopCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: StopCommandDeps;
-
-export function injectStopDeps(d: StopCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const stopData = new SlashCommandBuilder()
   .setName('stop')
   .setDescription('Detiene la reproducción, limpia la cola y desconecta el bot');
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: StopCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const state = deps.queueManager.getState(guildId);
@@ -44,4 +38,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   await interaction.reply({ embeds: [embed] });
 }
 
-export const stopCommand: CommandModule = { data, execute };
+export function createStopCommand(deps: StopCommandDeps): CommandModule {
+  return {
+    data: stopData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

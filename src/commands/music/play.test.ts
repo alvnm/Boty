@@ -10,12 +10,13 @@ import {
   type EmbedBuilder,
   type TextChannel,
 } from 'discord.js';
-import { playCommand, injectPlayDeps } from '@/commands/music/play.js';
+import { createPlayCommand } from '@/commands/music/play.js';
 import { YTMusicService, type YoutubeClient } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { MusicError, type AudioFormatKind, type IMusicService } from '@/services/YTMusicService.js';
 import { createTrack } from '@/structures/Track.js';
+import type { CommandModule } from '@/types/command.js';
 import type { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 
 /** Lo que el bot responde o envía a Discord; solo se leen estos campos */
@@ -77,7 +78,7 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
     }) as unknown as TextChannel,
   });
 
-  injectPlayDeps({ musicService, queueManager, musicPlayer });
+  const playCommand = createPlayCommand({ musicService, queueManager, musicPlayer });
 
   const play = async (
     query: string,
@@ -371,14 +372,17 @@ describe('autocompletado', () => {
   /** Deja que se ejecuten las continuaciones pendientes */
   const flush = () => vi.advanceTimersByTimeAsync(0);
 
-  function injectSuggestions(musicService: IMusicService) {
+  /** Se crea en cada caso con su servicio de música */
+  let playCommand: CommandModule;
+
+  function useSuggestions(musicService: IMusicService) {
     // El autocompletado solo usa el servicio de música
-    injectPlayDeps({ musicService, queueManager: undefined!, musicPlayer: undefined! });
+    playCommand = createPlayCommand({ musicService, queueManager: undefined!, musicPlayer: undefined! });
   }
 
   it('con menos de 2 caracteres responde vacío sin buscar', async () => {
     const suggest = vi.fn(async () => songs(3));
-    injectSuggestions({ suggest } as unknown as IMusicService);
+    useSuggestions({ suggest } as unknown as IMusicService);
     const { interaction, respond } = autocompletion('  a ');
 
     await playCommand.autocomplete!(interaction);
@@ -393,7 +397,7 @@ describe('autocompletado', () => {
     'www.youtube.com/watch?v=aaaaaaaaaa0',
   ])('con la URL %s responde vacío sin buscar', async (url) => {
     const suggest = vi.fn(async () => songs(3));
-    injectSuggestions({ suggest } as unknown as IMusicService);
+    useSuggestions({ suggest } as unknown as IMusicService);
     const { interaction, respond } = autocompletion(url);
 
     await playCommand.autocomplete!(interaction);
@@ -404,7 +408,7 @@ describe('autocompletado', () => {
 
   it('responde con nombre y URL, y como mucho 25 sugerencias', async () => {
     const suggest = vi.fn(async () => songs(30));
-    injectSuggestions({ suggest } as unknown as IMusicService);
+    useSuggestions({ suggest } as unknown as IMusicService);
     const { interaction, respond } = autocompletion('  cancion  ');
 
     await playCommand.autocomplete!(interaction);
@@ -424,7 +428,7 @@ describe('autocompletado', () => {
       title: 'Larga', author: 'Artista', duration: 100, source: 'youtube',
       url: `https://www.youtube.com/watch?v=${'a'.repeat(100)}`, requestedBy: 'user-1', requestedAt: 0,
     });
-    injectSuggestions({ suggest: vi.fn(async () => [longTitle, longUrl]) } as unknown as IMusicService);
+    useSuggestions({ suggest: vi.fn(async () => [longTitle, longUrl]) } as unknown as IMusicService);
     const { interaction, respond } = autocompletion('texto');
 
     await playCommand.autocomplete!(interaction);
@@ -437,7 +441,7 @@ describe('autocompletado', () => {
   });
 
   it('si la búsqueda falla responde una sola vez y vacío', async () => {
-    injectSuggestions({ suggest: vi.fn(async () => { throw new Error('fallo'); }) } as unknown as IMusicService);
+    useSuggestions({ suggest: vi.fn(async () => { throw new Error('fallo'); }) } as unknown as IMusicService);
     const { interaction, respond } = autocompletion('cancion');
 
     await playCommand.autocomplete!(interaction);
@@ -446,7 +450,7 @@ describe('autocompletado', () => {
   });
 
   it('si responder falla no reintenta ni deja escapar el error', async () => {
-    injectSuggestions({ suggest: vi.fn(async () => songs(2)) } as unknown as IMusicService);
+    useSuggestions({ suggest: vi.fn(async () => songs(2)) } as unknown as IMusicService);
     const respond = vi.fn<(choices: unknown) => Promise<void>>(async () => { throw new Error('Unknown interaction'); });
     const { interaction } = autocompletion('cancion', respond);
 
@@ -470,7 +474,7 @@ describe('autocompletado', () => {
 
     it('responde vacío a los 2 segundos y, si luego llega el resultado, no vuelve a responder', async () => {
       const { service, calls } = pendingService();
-      injectSuggestions(service);
+      useSuggestions(service);
       const { interaction, respond } = autocompletion('cancion');
 
       const answer = playCommand.autocomplete!(interaction);
@@ -484,7 +488,7 @@ describe('autocompletado', () => {
 
     it('si luego llega un fallo, tampoco vuelve a responder ni deja un rechazo sin capturar', async () => {
       const { service, calls } = pendingService();
-      injectSuggestions(service);
+      useSuggestions(service);
       const { interaction, respond } = autocompletion('cancion');
 
       const answer = playCommand.autocomplete!(interaction);
@@ -570,7 +574,7 @@ describe('texto que queda vacío al limpiarlo', () => {
 
   it('el autocompletado de @@ responde vacío sin llamar a YouTube', async () => {
     const suggest = vi.fn(async () => songs(3));
-    injectPlayDeps({ musicService: { suggest } as unknown as IMusicService, queueManager: undefined!, musicPlayer: undefined! });
+    const playCommand = createPlayCommand({ musicService: { suggest } as unknown as IMusicService, queueManager: undefined!, musicPlayer: undefined! });
     const respond = vi.fn<(choices: unknown) => Promise<void>>(async () => {});
     const interaction = {
       options: { getFocused: () => ({ name: 'query', value: '@@' }) },
@@ -610,7 +614,7 @@ describe('límites de la entrada', () => {
 
   it('una URL de más de 200 caracteres no llama a suggest en el autocompletado', async () => {
     const suggest = vi.fn(async () => songs(3));
-    injectPlayDeps({ musicService: { suggest } as unknown as IMusicService, queueManager: undefined!, musicPlayer: undefined! });
+    const playCommand = createPlayCommand({ musicService: { suggest } as unknown as IMusicService, queueManager: undefined!, musicPlayer: undefined! });
     const respond = vi.fn<(choices: unknown) => Promise<void>>(async () => {});
     const interaction = {
       options: { getFocused: () => ({ name: 'query', value: `https://youtu.be/${'a'.repeat(250)}` }) },

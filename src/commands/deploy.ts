@@ -2,14 +2,14 @@
 import 'dotenv/config';
 import { REST, Routes } from 'discord.js';
 import { getConfig } from '@/config/index.js';
-import { musicCommands } from './music/index.js';
+import { musicCommandData } from './music/index.js';
 import { utilityCommands } from './utility/index.js';
 
 export async function deployCommands(): Promise<void> {
   const config = getConfig();
 
   const commands = [
-    ...musicCommands.map(c => c.data),
+    ...musicCommandData,
     ...utilityCommands.map(c => c.data),
   ];
 

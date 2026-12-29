@@ -6,18 +6,12 @@ import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 import { formatTrackDuration } from '@/utils/format.js';
 
-interface SkipCommandDeps {
+export interface SkipCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: SkipCommandDeps;
-
-export function injectSkipDeps(d: SkipCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const skipData = new SlashCommandBuilder()
   .setName('skip')
   .setDescription('Salta la canción actual')
   .addIntegerOption(option =>
@@ -28,7 +22,7 @@ const data = new SlashCommandBuilder()
       .setMinValue(1)
   );
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: SkipCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const position = interaction.options.getInteger('position');
@@ -74,4 +68,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   await interaction.reply({ embeds: [embed] });
 }
 
-export const skipCommand: CommandModule = { data, execute };
+export function createSkipCommand(deps: SkipCommandDeps): CommandModule {
+  return {
+    data: skipData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

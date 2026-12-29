@@ -5,18 +5,12 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { formatDurationSec, formatTrackDuration, createProgressBar } from '@/utils/format.js';
 
-interface NowPlayingCommandDeps {
+export interface NowPlayingCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: NowPlayingCommandDeps;
-
-export function injectNowPlayingDeps(d: NowPlayingCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const nowPlayingData = new SlashCommandBuilder()
   .setName('nowplaying')
   .setDescription('Muestra información de la canción actual')
   .addBooleanOption(option =>
@@ -26,7 +20,7 @@ const data = new SlashCommandBuilder()
       .setRequired(false)
   );
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: NowPlayingCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   const detailed = interaction.options.getBoolean('detallado') ?? false;
   const state = deps.queueManager.getState(guildId);
@@ -88,4 +82,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   await interaction.reply({ embeds: [embed] });
 }
 
-export const nowPlayingCommand: CommandModule = { data, execute };
+export function createNowPlayingCommand(deps: NowPlayingCommandDeps): CommandModule {
+  return {
+    data: nowPlayingData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

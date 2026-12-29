@@ -6,18 +6,12 @@ import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 import { validateVolumeInput } from '@/utils/validators.js';
 
-interface VolumeCommandDeps {
+export interface VolumeCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: VolumeCommandDeps;
-
-export function injectVolumeDeps(d: VolumeCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const volumeData = new SlashCommandBuilder()
   .setName('volume')
   .setDescription('Cambia o muestra el volumen de reproducción (0-100)')
   .addIntegerOption(option =>
@@ -29,7 +23,7 @@ const data = new SlashCommandBuilder()
       .setMaxValue(100)
   );
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: VolumeCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   const level = interaction.options.getInteger('nivel');
   const state = deps.queueManager.getState(guildId);
@@ -68,4 +62,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   await interaction.reply({ embeds: [embed] });
 }
 
-export const volumeCommand: CommandModule = { data, execute };
+export function createVolumeCommand(deps: VolumeCommandDeps): CommandModule {
+  return {
+    data: volumeData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

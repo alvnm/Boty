@@ -1,22 +1,12 @@
 // ===== PRUEBAS: CADA COMANDO APLICA EL CONTROL DE ACCESO (SIN DISCORD NI RED) =====
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
-import { playCommand, injectPlayDeps } from '@/commands/music/play.js';
-import { skipCommand, injectSkipDeps } from '@/commands/music/skip.js';
-import { stopCommand, injectStopDeps } from '@/commands/music/stop.js';
-import { pauseCommand, injectPauseDeps } from '@/commands/music/pause.js';
-import { resumeCommand, injectResumeDeps } from '@/commands/music/resume.js';
-import { clearCommand, injectClearDeps } from '@/commands/music/clear.js';
-import { volumeCommand, injectVolumeDeps } from '@/commands/music/volume.js';
-import { loopCommand, injectLoopDeps } from '@/commands/music/loop.js';
-import { queueCommand, injectQueueDeps } from '@/commands/music/queue.js';
-import { nowPlayingCommand, injectNowPlayingDeps } from '@/commands/music/nowplaying.js';
+import { createMusicCommands } from '@/commands/music/index.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import type { IMusicService } from '@/services/YTMusicService.js';
 import type { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { createTrack } from '@/structures/Track.js';
-import type { CommandModule } from '@/types/command.js';
 
 const BOT_CHANNEL = 'voz-A';
 const OTHER_CHANNEL = 'voz-B';
@@ -51,16 +41,7 @@ function setup() {
   queueManager.getQueue('guild-1').add([song(1), song(2), song(3)]);
   queueManager.getState('guild-1').updateVoiceState({ connected: true, channelId: BOT_CHANNEL });
 
-  injectPlayDeps({ musicService: {} as IMusicService, queueManager, musicPlayer });
-  injectSkipDeps({ queueManager, musicPlayer });
-  injectStopDeps({ queueManager, musicPlayer });
-  injectPauseDeps({ queueManager, musicPlayer });
-  injectResumeDeps({ queueManager, musicPlayer });
-  injectClearDeps({ queueManager, musicPlayer });
-  injectVolumeDeps({ queueManager, musicPlayer });
-  injectLoopDeps({ queueManager, musicPlayer });
-  injectQueueDeps({ queueManager });
-  injectNowPlayingDeps({ queueManager, musicPlayer });
+  const commands = createMusicCommands({ musicService: {} as IMusicService, queueManager, musicPlayer });
 
   // Todo lo que podría cambiar la reproducción o la cola
   const spies = {
@@ -90,9 +71,10 @@ function setup() {
   };
 
   /** Ejecuta un comando como si lo pidiera alguien en `channelId` (o fuera de voz si es null) */
-  const run = async (command: CommandModule, channelId: string | null, options: Partial<{
+  const run = async (name: string, channelId: string | null, options: Partial<{
     integer: number | null; string: string | null; boolean: boolean | null;
   }> = {}) => {
+    const command = commands.find((c) => c.data.name === name)!;
     const replies: Reply[] = [];
     await command.execute({
       guildId: 'guild-1',
@@ -132,15 +114,15 @@ afterEach(() => {
 type Reply = { content?: string; flags?: number; embeds?: { toJSON(): { title?: string } }[] };
 
 /** Los comandos que actúan rechazan a quien está en otro canal sin cambiar nada */
-const ACTING: { name: string; command: CommandModule; options?: Parameters<ReturnType<typeof setup>['run']>[2]; spy: string }[] = [
-  { name: '/skip', command: skipCommand, spy: 'skip' },
-  { name: '/stop', command: stopCommand, spy: 'close' },
-  { name: '/pause', command: pauseCommand, spy: 'pause' },
-  { name: '/resume', command: resumeCommand, spy: 'resume' },
-  { name: '/clear', command: clearCommand, spy: 'clear' },
-  { name: '/volume nivel', command: volumeCommand, options: { integer: 50 }, spy: 'setVolume' },
-  { name: '/loop modo', command: loopCommand, options: { string: 'track' }, spy: 'setLoopMode' },
-  { name: '/play', command: playCommand, options: { string: 'cancion' }, spy: 'add' },
+const ACTING: { name: string; command: string; options?: Parameters<ReturnType<typeof setup>['run']>[2]; spy: string }[] = [
+  { name: '/skip', command: 'skip', spy: 'skip' },
+  { name: '/stop', command: 'stop', spy: 'close' },
+  { name: '/pause', command: 'pause', spy: 'pause' },
+  { name: '/resume', command: 'resume', spy: 'resume' },
+  { name: '/clear', command: 'clear', spy: 'clear' },
+  { name: '/volume nivel', command: 'volume', options: { integer: 50 }, spy: 'setVolume' },
+  { name: '/loop modo', command: 'loop', options: { string: 'track' }, spy: 'setLoopMode' },
+  { name: '/play', command: 'play', options: { string: 'cancion' }, spy: 'add' },
 ];
 
 describe('los ocho comandos que actúan', () => {
@@ -180,10 +162,10 @@ describe('los ocho comandos que actúan', () => {
 
 describe('lectura abierta a todos', () => {
   it.each([
-    ['/volume sin nivel', volumeCommand, undefined, 'Volumen actual'],
-    ['/loop sin modo', loopCommand, undefined, 'Modo de bucle actual'],
-    ['/queue', queueCommand, undefined, 'Cola de reproducción'],
-    ['/nowplaying', nowPlayingCommand, undefined, 'Reproduciendo ahora'],
+    ['/volume sin nivel', 'volume', undefined, 'Volumen actual'],
+    ['/loop sin modo', 'loop', undefined, 'Modo de bucle actual'],
+    ['/queue', 'queue', undefined, 'Cola de reproducción'],
+    ['/nowplaying', 'nowplaying', undefined, 'Reproduciendo ahora'],
   ] as const)('%s responde desde otro canal y desde fuera de voz', async (_name, command, options, title) => {
     const { run, spies } = setup();
 
@@ -203,7 +185,7 @@ describe('bot desconectado', () => {
     queueManager.getState('guild-1').updateVoiceState({ connected: false, channelId: undefined });
     const before = snapshot();
 
-    const [reply] = await run(skipCommand, OTHER_CHANNEL);
+    const [reply] = await run('skip', OTHER_CHANNEL);
 
     expect(reply.content).toContain('/play');
     expect(reply.flags).toBe(MessageFlags.Ephemeral);
@@ -215,7 +197,7 @@ describe('bot desconectado', () => {
     // Conexión fallida: el canal anterior quedó, pero el bot no está conectado
     queueManager.getState('guild-1').updateVoiceState({ connected: false, channelId: BOT_CHANNEL });
 
-    const replies = await run(resumeCommand, OTHER_CHANNEL);
+    const replies = await run('resume', OTHER_CHANNEL);
 
     // Sin sesión de reproducción el propio /resume no puede continuar aquí; el acceso sí se concede
     expect(replies[0].content ?? '').not.toMatch(/canal de voz/);
@@ -228,7 +210,7 @@ describe('bot desconectado', () => {
     queueManager.getState('guild-1').updateVoiceState({ connected: false, channelId: undefined });
     queueManager.getQueue('guild-1').reset();
 
-    const [reply] = await run(resumeCommand, OTHER_CHANNEL);
+    const [reply] = await run('resume', OTHER_CHANNEL);
 
     // Sin nada en cola no hay nada que continuar, así que no se trae al bot
     expect(reply.content).toContain('/play');

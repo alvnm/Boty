@@ -9,7 +9,7 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { MusicError, type IMusicService, type TrackAudio } from '@/services/YTMusicService.js';
 import type { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { createTrack } from '@/structures/Track.js';
-import { resumeCommand, injectResumeDeps } from '@/commands/music/resume.js';
+import { createResumeCommand } from '@/commands/music/resume.js';
 import type { LoopMode, QueueTrack } from '@/types';
 
 const GUILD = { id: 'guild-1' } as Guild;
@@ -802,9 +802,8 @@ describe('después de la parada por fallos', () => {
 
   /** Ejecuta /resume y devuelve la respuesta */
   async function runResume({ queueManager, musicPlayer }: ReturnType<typeof setup>) {
-    injectResumeDeps({ queueManager, musicPlayer });
     let reply!: { content?: string; embeds?: EmbedBuilder[] };
-    await resumeCommand.execute({
+    await createResumeCommand({ queueManager, musicPlayer }).execute({
       guildId: GUILD.id,
       // Quien pide el /resume está en el canal donde estaba el bot
       member: { voice: { channel: { id: 'voz-1' } } },

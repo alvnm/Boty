@@ -5,22 +5,16 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 
-interface ClearCommandDeps {
+export interface ClearCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: ClearCommandDeps;
-
-export function injectClearDeps(d: ClearCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const clearData = new SlashCommandBuilder()
   .setName('clear')
   .setDescription('Limpia la cola de reproducción (mantiene la canción actual)');
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: ClearCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   if (!(await guardVoiceAccess(interaction, deps, { canBring: false }))) return;
   const queue = deps.queueManager.getQueue(guildId);
@@ -48,4 +42,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   await interaction.reply({ embeds: [embed] });
 }
 
-export const clearCommand: CommandModule = { data, execute };
+export function createClearCommand(deps: ClearCommandDeps): CommandModule {
+  return {
+    data: clearData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

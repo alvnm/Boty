@@ -1,7 +1,7 @@
 // ===== PRUEBAS: /nowplaying DETALLADO (SIN DISCORD NI RED) =====
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
-import { nowPlayingCommand, injectNowPlayingDeps } from '@/commands/music/nowplaying.js';
+import { createNowPlayingCommand } from '@/commands/music/nowplaying.js';
 import { createTrack } from '@/structures/Track.js';
 
 function setup(raw: Record<string, unknown>) {
@@ -9,14 +9,14 @@ function setup(raw: Record<string, unknown>) {
     title: 'Canción', author: 'Artista', duration: 200, source: 'youtube_music',
     url: 'https://music.youtube.com/watch?v=aaaaaaaaaa0', requestedBy: 'user-1', requestedAt: 0, raw,
   });
-  injectNowPlayingDeps({
+  const command = createNowPlayingCommand({
     queueManager: { getState: () => ({ queue: { volume: 0.5, loopMode: 'off', length: 0 } }) } as never,
     musicPlayer: { getNowPlaying: () => ({ track, progress: 0, duration: 200_000 }) } as never,
   });
 
   return async () => {
     let reply!: { embeds?: EmbedBuilder[] };
-    await nowPlayingCommand.execute({
+    await command.execute({
       guildId: 'guild-1',
       options: { getBoolean: () => true },
       guild: undefined,

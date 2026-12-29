@@ -6,18 +6,12 @@ import { MusicPlayer } from '@/services/MusicPlayer.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 import type { LoopMode } from '@/types/index.js';
 
-interface LoopCommandDeps {
+export interface LoopCommandDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: LoopCommandDeps;
-
-export function injectLoopDeps(d: LoopCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const loopData = new SlashCommandBuilder()
   .setName('loop')
   .setDescription('Cambia el modo de bucle de la cola')
   .addStringOption(option =>
@@ -32,7 +26,7 @@ const data = new SlashCommandBuilder()
       )
   );
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: LoopCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   const mode = interaction.options.getString('modo') as LoopMode | null;
   const state = deps.queueManager.getState(guildId);
@@ -73,4 +67,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   await interaction.reply({ embeds: [embed] });
 }
 
-export const loopCommand: CommandModule = { data, execute };
+export function createLoopCommand(deps: LoopCommandDeps): CommandModule {
+  return {
+    data: loopData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

@@ -4,17 +4,11 @@ import type { CommandModule } from '@/types/command.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { formatDurationSec, formatTrackDuration, formatQueueTracks, truncate } from '@/utils/format.js';
 
-interface QueueCommandDeps {
+export interface QueueCommandDeps {
   queueManager: QueueManager;
 }
 
-let deps!: QueueCommandDeps;
-
-export function injectQueueDeps(d: QueueCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const queueData = new SlashCommandBuilder()
   .setName('queue')
   .setDescription('Muestra la cola de reproducción')
   .addIntegerOption(option =>
@@ -25,7 +19,7 @@ const data = new SlashCommandBuilder()
       .setMinValue(1)
   );
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: QueueCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
   const page = interaction.options.getInteger('pagina') ?? 1;
   const state = deps.queueManager.getState(guildId);
@@ -82,4 +76,9 @@ async function execute(interaction: ChatInputCommandInteraction): Promise<void> 
   await interaction.reply({ embeds: [embed] });
 }
 
-export const queueCommand: CommandModule = { data, execute };
+export function createQueueCommand(deps: QueueCommandDeps): CommandModule {
+  return {
+    data: queueData,
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

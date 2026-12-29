@@ -1,29 +1,32 @@
 // ===== EVENTO INTERACTION CREATE =====
 import { Interaction, ChatInputCommandInteraction, AutocompleteInteraction, Client, MessageFlags } from 'discord.js';
 import type { EventModule } from '@/types/event.js';
-import { musicCommands } from '@/commands/music/index.js';
+import { createMusicCommands, type MusicCommandDeps } from '@/commands/music/index.js';
 import { utilityCommands } from '@/commands/utility/index.js';
+import type { CommandModule } from '@/types/command.js';
 
-const allCommands = [...musicCommands, ...utilityCommands];
-const commandMap = new Map(allCommands.map(c => [c.data.name, c]));
+export function createInteractionCreateEvent(deps: MusicCommandDeps): EventModule {
+  const allCommands = [...createMusicCommands(deps), ...utilityCommands];
+  const commandMap = new Map(allCommands.map(c => [c.data.name, c]));
 
-const interactionCreateEvent: EventModule = {
-  name: 'interactionCreate',
-  execute: async (client: Client, ...args: unknown[]) => {
-    const interaction = args[0] as Interaction;
-    if (interaction.isAutocomplete()) {
-      await handleAutocomplete(interaction);
-      return;
-    }
+  return {
+    name: 'interactionCreate',
+    execute: async (client: Client, ...args: unknown[]) => {
+      const interaction = args[0] as Interaction;
+      if (interaction.isAutocomplete()) {
+        await handleAutocomplete(commandMap, interaction);
+        return;
+      }
 
-    if (interaction.isChatInputCommand()) {
-      await handleCommand(interaction);
-      return;
-    }
-  },
-};
+      if (interaction.isChatInputCommand()) {
+        await handleCommand(commandMap, interaction);
+        return;
+      }
+    },
+  };
+}
 
-async function handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
+async function handleAutocomplete(commandMap: Map<string, CommandModule>, interaction: AutocompleteInteraction): Promise<void> {
   const command = commandMap.get(interaction.commandName);
   if (!command?.autocomplete) return;
 
@@ -34,7 +37,7 @@ async function handleAutocomplete(interaction: AutocompleteInteraction): Promise
   }
 }
 
-async function handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+async function handleCommand(commandMap: Map<string, CommandModule>, interaction: ChatInputCommandInteraction): Promise<void> {
   const command = commandMap.get(interaction.commandName);
   if (!command) {
     console.warn(`[Command] Comando no encontrado: ${interaction.commandName}`);
@@ -64,5 +67,3 @@ async function handleCommand(interaction: ChatInputCommandInteraction): Promise<
     }
   }
 }
-
-export { interactionCreateEvent };

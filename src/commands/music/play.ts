@@ -8,19 +8,13 @@ import { validateSearchOptions, sanitizeSearchQuery } from '@/utils/validators.j
 import { formatTrackDuration, truncate } from '@/utils/format.js';
 import { guardVoiceAccess } from './voiceAccess.js';
 
-interface PlayCommandDeps {
+export interface PlayCommandDeps {
   musicService: IMusicService;
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
 }
 
-let deps!: PlayCommandDeps;
-
-export function injectPlayDeps(d: PlayCommandDeps): void {
-  deps = d;
-}
-
-const data = new SlashCommandBuilder()
+export const playData = new SlashCommandBuilder()
   .setName('play')
   .setDescription('Reproduce una canción o playlist de YouTube/YouTube Music')
   .addStringOption(option =>
@@ -43,7 +37,7 @@ const URL_QUERY = /^(https?:\/\/|((www|m|music)\.)?(youtube\.com|youtu\.be)\/)/i
 /** Sugerencias por consulta; Discord admite hasta 25 */
 const SUGGESTION_LIMIT = 5;
 
-async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
+async function autocomplete(deps: PlayCommandDeps, interaction: AutocompleteInteraction): Promise<void> {
   const focused = interaction.options.getFocused(true);
   // Una URL nunca busca; si no lo es, se limpia y lo que queda vacío tampoco busca
   const raw = focused.name === 'query' ? focused.value.trim() : '';
@@ -52,7 +46,7 @@ async function autocomplete(interaction: AutocompleteInteraction): Promise<void>
   // Una sola respuesta por interacción: el resultado se decide antes y se envía al final
   const choices = query.length < 2 || URL_QUERY.test(query)
     ? []
-    : await suggestChoices(query, interaction.user.id);
+    : await suggestChoices(deps, query, interaction.user.id);
 
   try {
     await interaction.respond(choices);
@@ -63,7 +57,7 @@ async function autocomplete(interaction: AutocompleteInteraction): Promise<void>
 }
 
 /** Opciones válidas para Discord: nombre y valor de 1 a 100 caracteres */
-async function suggestChoices(query: string, userId: string): Promise<{ name: string; value: string }[]> {
+async function suggestChoices(deps: PlayCommandDeps, query: string, userId: string): Promise<{ name: string; value: string }[]> {
   try {
     const tracks = await deps.musicService.suggest(query, userId, SUGGESTION_LIMIT);
     return tracks
@@ -78,7 +72,7 @@ async function suggestChoices(query: string, userId: string): Promise<{ name: st
   }
 }
 
-async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+async function execute(deps: PlayCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   // Se limpia primero: lo que queda vacío (p. ej. «@@@») no es una búsqueda
   const raw = interaction.options.getString('query', true).trim();
   const playNext = interaction.options.getBoolean('next') ?? false;
@@ -185,4 +179,10 @@ function buildAddedEmbed(
     .setTimestamp();
 }
 
-export const playCommand: CommandModule = { data, autocomplete, execute };
+export function createPlayCommand(deps: PlayCommandDeps): CommandModule {
+  return {
+    data: playData,
+    autocomplete: (interaction) => autocomplete(deps, interaction),
+    execute: (interaction) => execute(deps, interaction),
+  };
+}

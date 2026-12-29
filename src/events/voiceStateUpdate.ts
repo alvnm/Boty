@@ -5,16 +5,10 @@ import { QueueManager } from '@/services/QueueManager.js';
 import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
 
-interface VoiceStateDeps {
+export interface VoiceStateDeps {
   queueManager: QueueManager;
   voiceManager: VoiceConnectionManager;
   musicPlayer: MusicPlayer;
-}
-
-let deps!: VoiceStateDeps;
-
-export function injectVoiceStateDeps(d: VoiceStateDeps): void {
-  deps = d;
 }
 
 /** ¿Queda alguna persona en el canal? Si no se conoce el canal, se da por hecho que sí */
@@ -24,38 +18,38 @@ export function channelHasListeners(client: Client, channelId: string): boolean 
   return channel.members.filter((m) => !m.user.bot).size > 0;
 }
 
-const voiceStateUpdateEvent: EventModule = {
-  name: 'voiceStateUpdate',
-  execute: async (client: Client, ...args: unknown[]) => {
-    const oldState = args[0] as VoiceState;
-    const newState = args[1] as VoiceState;
-    const { queueManager, voiceManager, musicPlayer } = deps;
+export function createVoiceStateUpdateEvent(deps: VoiceStateDeps): EventModule {
+  return {
+    name: 'voiceStateUpdate',
+    execute: async (client: Client, ...args: unknown[]) => {
+      const oldState = args[0] as VoiceState;
+      const newState = args[1] as VoiceState;
+      const { queueManager, voiceManager, musicPlayer } = deps;
 
-    const guildId = newState.guild.id;
+      const guildId = newState.guild.id;
 
-    if (!queueManager.hasState(guildId)) return;
+      if (!queueManager.hasState(guildId)) return;
 
-    const state = queueManager.getState(guildId);
+      const state = queueManager.getState(guildId);
 
-    // Bot expulsado o movido (`id` está aunque el miembro no esté en caché)
-    if (newState.id === client.user?.id) {
-      if (!newState.channelId && oldState.channelId) {
-        // Sin reproductor, el aviso es de una salida propia (/stop o conexión fallida),
-        // que puede llegar cuando ya se está abriendo la siguiente
-        if (!voiceManager.getPlayer(guildId)) return;
-        console.log(`[VoiceStateUpdate] Bot desconectado de guild ${guildId}`);
-        await musicPlayer.close(guildId, 'kicked');
-        return;
+      // Bot expulsado o movido (`id` está aunque el miembro no esté en caché)
+      if (newState.id === client.user?.id) {
+        if (!newState.channelId && oldState.channelId) {
+          // Sin reproductor, el aviso es de una salida propia (/stop o conexión fallida),
+          // que puede llegar cuando ya se está abriendo la siguiente
+          if (!voiceManager.getPlayer(guildId)) return;
+          console.log(`[VoiceStateUpdate] Bot desconectado de guild ${guildId}`);
+          await musicPlayer.close(guildId, 'kicked');
+          return;
+        }
+        if (newState.channelId && newState.channelId !== oldState.channelId) {
+          console.log(`[VoiceStateUpdate] Bot movido a ${newState.channelId} en guild ${guildId}`);
+          state.updateVoiceState({ channelId: newState.channelId });
+        }
       }
-      if (newState.channelId && newState.channelId !== oldState.channelId) {
-        console.log(`[VoiceStateUpdate] Bot movido a ${newState.channelId} en guild ${guildId}`);
-        state.updateVoiceState({ channelId: newState.channelId });
-      }
-    }
 
-    // Alguien entró, salió o movió al bot: qué hacer lo decide la presencia
-    musicPlayer.syncPresence(guildId);
-  },
-};
-
-export { voiceStateUpdateEvent };
+      // Alguien entró, salió o movió al bot: qué hacer lo decide la presencia
+      musicPlayer.syncPresence(guildId);
+    },
+  };
+}
