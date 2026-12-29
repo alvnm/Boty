@@ -71,7 +71,14 @@ describe('guardVoiceAccess', () => {
   function interaction(channelId: string | null): ChatInputCommandInteraction {
     return {
       guildId: 'guild-1',
-      member: { voice: { channel: channelId ? { id: channelId } : null } },
+      member: {
+        voice: {
+          channel: channelId
+            ? { id: channelId, joinable: true, members: new Map(), permissionsFor: () => ({ has: () => true }) }
+            : null,
+        },
+      },
+      client: { user: { id: 'bot' } },
       reply: vi.fn(async () => {}),
     } as unknown as ChatInputCommandInteraction;
   }

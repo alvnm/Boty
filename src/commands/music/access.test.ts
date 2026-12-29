@@ -88,6 +88,7 @@ function setup() {
       string: string | null;
       boolean: boolean | null;
     }> = {},
+    channel: Partial<{ full: boolean; joinable: boolean; members: Map<string, unknown> }> = {},
   ) => {
     const command = commands.find((c) => c.data.name === name)!;
     const replies: Reply[] = [];
@@ -97,7 +98,19 @@ function setup() {
       channelId: 'texto-1',
       client: { user: { id: 'bot' } },
       guild: { id: 'guild-1', members: { cache: new Map() } },
-      member: { voice: { channel: channelId ? { id: channelId, permissionsFor: () => ({ has: () => true }) } : null } },
+      member: {
+        voice: {
+          channel: channelId
+            ? {
+                id: channelId,
+                joinable: true,
+                members: new Map(),
+                permissionsFor: () => ({ has: (flag: unknown) => flag !== 'MoveMembers' }),
+                ...channel,
+              }
+            : null,
+        },
+      },
       options: {
         getInteger: () => options.integer ?? null,
         getString: (name: string) => (name === 'query' ? (options.string ?? 'cancion') : (options.string ?? null)),
@@ -325,5 +338,32 @@ describe('cola conservada tras un fallo de conexión', () => {
     expect(reply.content).toContain('No estoy en ningún canal de voz');
     expect(queueManager.hasState('guild-1')).toBe(false);
     expect(voiceManager.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('/resume al traer al bot a un canal lleno', () => {
+  const FULL = { full: true, joinable: false };
+
+  it('lo rechaza en efímero con el motivo, sin conectar ni tocar la cola', async () => {
+    const { queueManager, voiceManager, spies, snapshot, run } = setup();
+    // Conexión fallida: queda el canal anterior, que no cuenta como estar dentro
+    queueManager.getState('guild-1').updateVoiceState({ connected: false, channelId: BOT_CHANNEL });
+    const before = snapshot();
+
+    const [reply] = await run('resume', BOT_CHANNEL, {}, FULL);
+
+    expect(reply.flags).toBe(MessageFlags.Ephemeral);
+    expect(reply.content).toContain('lleno');
+    expect(snapshot()).toEqual(before);
+    expect(spies.resume).not.toHaveBeenCalled();
+    expect(voiceManager.connect).not.toHaveBeenCalled();
+  });
+
+  it('con el bot ya dentro del canal lleno actúa como siempre', async () => {
+    const { spies, run } = setup();
+
+    await run('resume', BOT_CHANNEL, {}, FULL);
+
+    expect(spies.resume).toHaveBeenCalledOnce();
   });
 });

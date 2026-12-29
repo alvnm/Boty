@@ -3,7 +3,6 @@ import {
   SlashCommandBuilder,
   ChatInputCommandInteraction,
   AutocompleteInteraction,
-  GuildMember,
   EmbedBuilder,
   MessageFlags,
 } from 'discord.js';
@@ -105,19 +104,7 @@ async function execute(deps: PlayCommandDeps, interaction: ChatInputCommandInter
     return;
   }
 
-  if (!(await guardVoiceAccess(interaction, deps, { canBring: true }))) return;
-
-  // Con acceso concedido, el autor está en un canal de voz
-  const voiceChannel = (interaction.member as GuildMember).voice.channel!;
-  const permissions = voiceChannel.permissionsFor(interaction.client.user!);
-  if (!permissions?.has(['ViewChannel', 'Connect', 'Speak'])) {
-    await interaction.reply({
-      content:
-        '❌ No tengo permiso para entrar o hablar en tu canal. Pide que me den «Ver canal», «Conectar» y «Hablar».',
-      flags: MessageFlags.Ephemeral,
-    });
-    return;
-  }
+  if (!(await guardVoiceAccess(interaction, deps, { canBring: true, checkPermissionsInside: true }))) return;
 
   // Desde aquí la confirmación sale antes que nada, pero solo se espera dentro de `resolve`:
   // así la petición ocupa su turno en la cola según llegó, no según conteste Discord

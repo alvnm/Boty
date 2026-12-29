@@ -150,5 +150,6 @@ Las pruebas están junto al código que comprueban (`*.test.ts`). Los requisitos
 | `Configuración inválida` al arrancar | El mensaje indica qué variable de `.env` falta o no es válida. |
 | No aparecen los comandos | Que se invitó al bot con el scope `applications.commands` y, en producción, que se ejecutó `npm run deploy:commands`. |
 | «No tengo permiso para entrar o hablar» | Los permisos de ver canal, conectar y hablar en ese canal de voz. |
+| «Tu canal de voz está lleno» | El límite de personas del canal: haz sitio o súbelo. Con el permiso «Mover miembros» el bot entra igualmente. |
 | «YouTube está limitando las peticiones» | Espera un rato; si continúa, prueba con cookies. |
 | Hay que ver más detalle | Arranca con `LOG_LEVEL=debug`. |

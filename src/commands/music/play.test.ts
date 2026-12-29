@@ -102,9 +102,24 @@ function setup({ format = 'webm-opus' as AudioFormatKind, maxQueueSize = 200, al
 
   const play = async (
     query: string,
-    { next = false, inVoice = true, confirm = async () => {}, channelId = 'voz-1' } = {},
+    {
+      next = false,
+      inVoice = true,
+      confirm = async () => {},
+      channelId = 'voz-1',
+      full = false,
+      canMove = false,
+      joinable = undefined as boolean | undefined,
+      botInside = false,
+    } = {},
   ) => {
-    const channel = { id: channelId, permissionsFor: () => ({ has: () => allowed }) };
+    const channel = {
+      id: channelId,
+      full,
+      joinable: joinable ?? (!full || canMove),
+      members: new Map(botInside ? [['bot', {}]] : []),
+      permissionsFor: () => ({ has: (flag: unknown) => (flag === 'MoveMembers' ? canMove : allowed) }),
+    };
     await playCommand.execute({
       options: { getString: () => query, getBoolean: () => next },
       member: { voice: { channel: inVoice ? channel : null } },
@@ -697,5 +712,60 @@ describe('límites de la entrada', () => {
 
     expect(respond).toHaveBeenCalledExactlyOnceWith([]);
     expect(suggest).not.toHaveBeenCalled();
+  });
+});
+
+describe('/play con el canal lleno', () => {
+  const FULL = '❌ Tu canal de voz está lleno. Haz sitio o suban el límite de personas y vuelve a intentarlo.';
+
+  it('responde al momento en efímero con el motivo, sin conectar ni tocar la cola', async () => {
+    const { play, steps, replies, queueManager } = setup();
+
+    await play('cancion', { full: true });
+
+    expect(replies).toEqual([{ content: FULL, flags: MessageFlags.Ephemeral }]);
+    expect(steps).toEqual([]);
+    expect(queueManager.getState('guild-1').voiceState.channelId).toBeUndefined();
+  });
+
+  it('con el bot ya dentro sigue añadiendo canciones', async () => {
+    const { play, queueManager, voiceManager } = setup();
+    await play('primera');
+
+    await play('segunda', { full: true, botInside: true });
+    // Conectado allí basta, aunque la caché de miembros no lo muestre
+    await play('tercera', { full: true });
+
+    expect(queueManager.getQueue('guild-1').length).toBe(2);
+    expect(voiceManager.connect).toHaveBeenCalledOnce();
+  });
+
+  it('un canal anterior de una conexión fallida no cuenta como estar dentro', async () => {
+    const { play, steps, replies, queueManager } = setup();
+    queueManager.getState('guild-1').updateVoiceState({ connected: false, channelId: 'voz-1' });
+
+    await play('cancion', { full: true });
+
+    expect(replies.at(-1)?.content).toBe(FULL);
+    expect(steps).toEqual([]);
+  });
+
+  it('con «Mover miembros» entra aunque esté lleno', async () => {
+    const { play, voiceManager } = setup();
+
+    await play('cancion', { full: true, canMove: true });
+
+    expect(voiceManager.connect).toHaveBeenCalledOnce();
+  });
+
+  it('si no puede entrar por otra causa, no dice que esté lleno', async () => {
+    const { play, steps, replies } = setup();
+
+    await play('cancion', { joinable: false });
+
+    expect(replies[0].content).toContain('No puedo entrar');
+    expect(replies[0].content).not.toContain('lleno');
+    expect(replies[0].flags).toBe(MessageFlags.Ephemeral);
+    expect(steps).toEqual([]);
   });
 });

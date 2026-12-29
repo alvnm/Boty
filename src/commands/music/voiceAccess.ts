@@ -1,5 +1,11 @@
 // ===== CONTROL DE ACCESO POR CANAL DE VOZ (COMÚN A LOS COMANDOS QUE ACTÚAN) =====
-import { ChatInputCommandInteraction, GuildMember, MessageFlags } from 'discord.js';
+import {
+  ChatInputCommandInteraction,
+  GuildMember,
+  MessageFlags,
+  type ClientUser,
+  type VoiceBasedChannel,
+} from 'discord.js';
 import type { QueueManager } from '@/services/QueueManager.js';
 import type { MusicPlayer } from '@/services/MusicPlayer.js';
 
@@ -67,6 +73,24 @@ export function decideVoiceAccess({
   return { allowed: true };
 }
 
+/**
+ * Por qué el bot no puede entrar o sonar en el canal, o `null` si puede. Estando ya dentro,
+ * el límite de personas no importa: solo se miran los permisos.
+ */
+function joinProblem(channel: VoiceBasedChannel, bot: ClientUser, inside: boolean): string | null {
+  const permissions = channel.permissionsFor(bot);
+  if (!permissions?.has(['ViewChannel', 'Connect', 'Speak'])) {
+    return '❌ No tengo permiso para entrar o hablar en tu canal. Pide que me den «Ver canal», «Conectar» y «Hablar».';
+  }
+
+  // `joinable` es falso con el canal lleno (salvo con «Mover miembros»), pero también por otras causas
+  if (inside || channel.joinable) return null;
+  if (channel.full && !permissions.has('MoveMembers')) {
+    return '❌ Tu canal de voz está lleno. Haz sitio o suban el límite de personas y vuelve a intentarlo.';
+  }
+  return '❌ No puedo entrar en tu canal de voz. Revisa que no esté aislado y que tenga permiso para conectar.';
+}
+
 export interface VoiceAccessDeps {
   queueManager: QueueManager;
   musicPlayer: MusicPlayer;
@@ -75,16 +99,23 @@ export interface VoiceAccessDeps {
 /**
  * Comprobación única de los comandos que actúan. Si rechaza, responde en efímero
  * y devuelve `false` sin tocar nada; si acepta y hay que traer al bot, fija su canal.
+ * Con `canBring`, si el bot no está ya en el canal de quien lo pide, comprueba que pueda entrar;
+ * `checkPermissionsInside` revisa además sus permisos cuando ya está dentro.
  */
 export async function guardVoiceAccess(
   interaction: ChatInputCommandInteraction,
   deps: VoiceAccessDeps,
-  { canBring, editsQueue = false }: { canBring: boolean; editsQueue?: boolean },
+  {
+    canBring,
+    editsQueue = false,
+    checkPermissionsInside = false,
+  }: { canBring: boolean; editsQueue?: boolean; checkPermissionsInside?: boolean },
 ): Promise<boolean> {
   const guildId = interaction.guildId!;
   // Comprobar el acceso no crea el estado del servidor: solo se crea al traer al bot
   const state = deps.queueManager.hasState(guildId) ? deps.queueManager.getState(guildId) : undefined;
-  const userChannelId = (interaction.member as GuildMember | null)?.voice?.channel?.id ?? null;
+  const userChannel = (interaction.member as GuildMember | null)?.voice?.channel;
+  const userChannelId = userChannel?.id ?? null;
 
   const decision = decideVoiceAccess({
     userChannelId,
@@ -103,6 +134,24 @@ export async function guardVoiceAccess(
   if (!decision.allowed) {
     await interaction.reply({ content: decision.message, flags: MessageFlags.Ephemeral });
     return false;
+  }
+
+  if (canBring) {
+    // Con acceso concedido, el autor está en un canal de voz
+    const channel = userChannel!;
+    const bot = interaction.client.user!;
+    // Dónde está de verdad: conectado allí, o ya visible en el canal (conectando o recuperándose).
+    // Un `channelId` que quedó de una conexión fallida no cuenta.
+    const inside =
+      (!!state?.voiceState.connected && state.voiceState.channelId === channel.id) || channel.members.has(bot.id);
+
+    if (!inside || checkPermissionsInside) {
+      const problem = joinProblem(channel, bot, inside);
+      if (problem) {
+        await interaction.reply({ content: problem, flags: MessageFlags.Ephemeral });
+        return false;
+      }
+    }
   }
 
   if (decision.bringTo) deps.queueManager.getState(guildId).updateVoiceState({ channelId: decision.bringTo });

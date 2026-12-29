@@ -832,7 +832,12 @@ describe('después de la parada por fallos', () => {
     await createResumeCommand({ queueManager, musicPlayer }).execute({
       guildId: GUILD.id,
       // Quien pide el /resume está en el canal donde estaba el bot
-      member: { voice: { channel: { id: 'voz-1' } } },
+      member: {
+        voice: {
+          channel: { id: 'voz-1', joinable: true, members: new Map(), permissionsFor: () => ({ has: () => true }) },
+        },
+      },
+      client: { user: { id: 'bot' } },
       reply: async (value: typeof reply) => {
         reply = value;
       },
