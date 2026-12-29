@@ -4,6 +4,7 @@ import { REST, Routes } from 'discord.js';
 import { getConfig } from '@/config/index.js';
 import { musicCommandData } from './music/index.js';
 import { utilityCommands } from './utility/index.js';
+import { isEntryPoint } from '@/utils/entryPoint.js';
 
 export async function deployCommands(): Promise<void> {
   const config = getConfig();
@@ -39,7 +40,7 @@ export async function clearCommands(): Promise<void> {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url, process.argv[1])) {
   const action = process.argv[2] ?? 'deploy';
   if (action === 'clear') {
     await clearCommands();
