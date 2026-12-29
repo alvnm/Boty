@@ -439,6 +439,17 @@ describe('fallos', () => {
     expect(voiceManager.connect).not.toHaveBeenCalled();
   });
 
+  it('detenido por un bloqueo, añade a la cola y recuerda que /resume continúa', async () => {
+    const { play, musicService, replies } = setup();
+    musicService.openAudio.mockRejectedValueOnce(new MusicError('bloqueo'));
+    await play('cancion');
+
+    await play('cancion');
+
+    expect(replies.at(-1)?.embeds?.[0]?.toJSON().description).toContain('/resume');
+    expect(musicService.openAudio).toHaveBeenCalledTimes(1);
+  });
+
   it('si el audio se corta dos veces mientras suena, reintenta y después avisa', async () => {
     const { play, player, messages, steps } = setup();
     await play('cancion');

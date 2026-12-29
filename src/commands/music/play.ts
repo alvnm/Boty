@@ -140,6 +140,10 @@ async function execute(deps: PlayCommandDeps, interaction: ChatInputCommandInter
     }
 
     const embed = buildAddedEmbed(result, playNext, interaction.user.id);
+    if (deps.musicPlayer.isStoppedByBlock(guildId)) {
+      const { description } = embed.data;
+      embed.setDescription(`${description}\n\n⏹️ Detenido por un bloqueo de YouTube: usa \`/resume\` para continuar.`);
+    }
 
     // Primero empieza la carga: la respuesta a Discord no debe retrasarla
     const playing = deps.musicPlayer.play(interaction.guild!);

@@ -53,7 +53,7 @@ Al conectarse registra los slash commands de forma global. Con `NODE_ENV=product
 | --- | --- |
 | `/play query [next]` | Añade una canción, playlist o álbum. Con `next`, lo pone justo después de la actual. |
 | `/pause` | Pausa la reproducción. |
-| `/resume` | Reanuda la reproducción, también tras una parada por fallos. |
+| `/resume` | Reanuda la reproducción, también tras una parada por fallos o por un bloqueo de YouTube. |
 | `/skip [position]` | Salta la canción actual, o salta a una posición de la cola (1 es la siguiente). |
 | `/stop` | Detiene la música, vacía la cola y desconecta el bot. |
 | `/queue [pagina]` | Muestra la cola, de 10 en 10. |
@@ -80,6 +80,7 @@ Para controlar la música hay que estar en el mismo canal de voz que el bot. Si 
 | Lleva 15 minutos en pausa | Sale. |
 | No suena nada | Sale tras `VOICE_IDLE_TIMEOUT` (5 minutos por defecto). |
 | Fallan 3 canciones seguidas y quedan más | Se detiene y conserva la cola; `/resume` continúa. |
+| YouTube bloquea una petición | Se detiene sin perder canciones ni insistir; `/resume` reintenta la misma. Como no suena nada, sale tras `VOICE_IDLE_TIMEOUT`. |
 | Pierde la conexión de voz | Intenta recuperarla durante unos 20 segundos; si no puede, sale y avisa. |
 
 Al salir se pierden la cola, el volumen y el bucle de ese servidor: todo se guarda solo en memoria.

@@ -615,7 +615,7 @@ describe('reintento ante un fallo temporal', () => {
 });
 
 describe('fallos que no se reintentan', () => {
-  it.each(['definitivo', 'edad', 'bloqueo', 'cookies'] as const)(
+  it.each(['definitivo', 'edad', 'cookies'] as const)(
     'un fallo de categoría %s salta en el acto y dice qué canción y por qué',
     async (category) => {
       const { add, musicPlayer, openAudio, player, messages } = setup();
@@ -883,6 +883,193 @@ describe('después de la parada por fallos', () => {
     await flush();
 
     expect(context.player.played).toEqual(['e']);
+  });
+});
+
+describe('bloqueo de YouTube', () => {
+  /** `title` no abre porque YouTube limita las peticiones; los demás, sí */
+  function blockOn(context: ReturnType<typeof setup>, title: string) {
+    context.manual.add(title);
+    return async () => {
+      context.opened.at(-1)!.result.reject(new MusicError('bloqueo'));
+      context.manual.delete(title);
+      await flush();
+    };
+  }
+
+  it('se detiene a la primera sin perder canciones ni pedir nada más, y lo explica', async () => {
+    const context = setup();
+    const { start, queue, openedTitles, messages, queueManager } = context;
+    const block = blockOn(context, 'a');
+    const started = start('a', 'b', 'c', 'd', 'e');
+    await flush();
+    await block();
+    await started;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(queue.current?.title).toBe('a');
+    expect(queue.upcoming.map((t) => t.title)).toEqual(['b', 'c', 'd', 'e']);
+    expect(openedTitles()).toEqual(['a']);
+    expect(queueManager.getState(GUILD.id).playbackState).toBe('idle');
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.content).toContain('**a**');
+    expect(messages[0]!.content).toContain('limitando');
+    expect(messages[0]!.content).toContain('/resume');
+  });
+
+  /** Detenido en `a` por un bloqueo, con `b` y `c` pendientes */
+  async function blocked() {
+    const context = setup();
+    context.openAudio.mockRejectedValueOnce(new MusicError('bloqueo'));
+    await context.start('a', 'b', 'c');
+    await flush();
+    return context;
+  }
+
+  it('/resume vuelve a intentar la misma canción', async () => {
+    const { musicPlayer, player, queue } = await blocked();
+
+    expect(musicPlayer.resume(GUILD.id)).toBe(true);
+    await flush();
+
+    expect(player.played).toEqual(['a']);
+    expect(queue.upcoming.map((t) => t.title)).toEqual(['b', 'c']);
+  });
+
+  it('si al reanudar sigue el bloqueo, vuelve a detenerse en la misma', async () => {
+    const { musicPlayer, openAudio, queue, messages } = await blocked();
+    openAudio.mockRejectedValueOnce(new MusicError('bloqueo'));
+
+    musicPlayer.resume(GUILD.id);
+    await flush();
+
+    expect(queue.current?.title).toBe('a');
+    expect(queue.length).toBe(2);
+    expect(openAudio).toHaveBeenCalledTimes(2);
+    expect(messages.filter((m) => m.content?.includes('/resume'))).toHaveLength(2);
+  });
+
+  it('/play solo añade a la cola, sin pedir audio', async () => {
+    const { start, openAudio, player, queue } = await blocked();
+
+    await start('n');
+
+    expect(openAudio).toHaveBeenCalledTimes(1);
+    expect(player.played).toEqual([]);
+    expect(queue.upcoming.map((t) => t.title)).toEqual(['b', 'c', 'n']);
+  });
+
+  /** `a` suena y YouTube bloquea la preparación de `b` */
+  async function blockedWhilePreparing(...rest: string[]) {
+    const context = setup();
+    const original = context.openAudio.getMockImplementation()!;
+    context.openAudio.mockImplementationOnce(original);
+    context.openAudio.mockRejectedValueOnce(new MusicError('bloqueo'));
+    await context.start('a', 'b', ...rest);
+    await context.listen(70_000);
+    return context;
+  }
+
+  it('al preparar la siguiente no corta la actual; se detiene en ella al llegar su turno', async () => {
+    const { player, queue, openAudio, messages, queueManager } = await blockedWhilePreparing('c');
+
+    expect(queueManager.getState(GUILD.id).playbackState).toBe('playing');
+    expect(messages.filter((m) => m.content)).toEqual([]);
+    player.end();
+    await flush();
+
+    expect(player.played).toEqual(['a']);
+    expect(queue.current?.title).toBe('b');
+    expect(queue.upcoming.map((t) => t.title)).toEqual(['c']);
+    expect(openAudio).toHaveBeenCalledTimes(2);
+    expect(queueManager.getState(GUILD.id).playbackState).toBe('idle');
+    expect(messages.find((m) => m.content)?.content).toContain('**b**');
+  });
+
+  it.each<[string, (context: ReturnType<typeof setup>) => unknown]>([
+    ['/clear y /play', async ({ musicPlayer, add }) => (musicPlayer.clear(GUILD.id), add(['n']))],
+    ['/play next', ({ add }) => add(['n'], true)],
+    ['cambiar el bucle', ({ musicPlayer }) => musicPlayer.setLoopMode(GUILD.id, 'queue')],
+  ])('tras bloquearse la preparación, %s no provoca otra petición', async (_case, change) => {
+    const context = await blockedWhilePreparing('c');
+
+    await change(context);
+    await context.listen(5_000);
+    context.player.end();
+    await flush();
+
+    expect(context.openAudio).toHaveBeenCalledTimes(2);
+    expect(context.player.played).toEqual(['a']);
+  });
+
+  it('si la actual termina con la preparación aún abriéndose y llega el bloqueo, no la abre otra vez', async () => {
+    const context = setup();
+    const { start, listen, player, queue, openAudio } = context;
+    const block = blockOn(context, 'b');
+    await start('a', 'b');
+    await listen(70_000);
+
+    player.end();
+    await block();
+
+    expect(queue.current?.title).toBe('b');
+    expect(openAudio).toHaveBeenCalledTimes(2);
+  });
+
+  it('un corte de la actual con un bloqueo pendiente no se reintenta y la conserva', async () => {
+    const { player, queue, openAudio, messages } = await blockedWhilePreparing();
+
+    player.fail(new Error('corte'));
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(queue.current?.title).toBe('a');
+    expect(queue.length).toBe(1);
+    expect(openAudio).toHaveBeenCalledTimes(2);
+    expect(messages.find((m) => m.content)?.content).toContain('limitando');
+  });
+
+  it('/resume tras la parada por una preparación bloqueada la vuelve a pedir', async () => {
+    const { musicPlayer, player } = await blockedWhilePreparing();
+    player.end();
+    await flush();
+
+    musicPlayer.resume(GUILD.id);
+    await flush();
+
+    expect(player.played).toEqual(['a', 'b']);
+  });
+
+  it('/skip es una petición expresa: prueba la siguiente', async () => {
+    const { musicPlayer, player } = await blocked();
+
+    musicPlayer.skip(GUILD.id);
+    await flush();
+
+    expect(player.played).toEqual(['b']);
+  });
+
+  it('si la cola termina con un bloqueo pendiente, lo siguiente que se pide suena', async () => {
+    const context = await blockedWhilePreparing();
+    context.musicPlayer.clear(GUILD.id);
+    context.player.end();
+    await flush();
+
+    await context.start('n');
+
+    expect(context.player.played).toEqual(['a', 'n']);
+  });
+
+  it('un bloqueo en el reintento de un fallo temporal también detiene', async () => {
+    const { start, openAudio, queue, player } = setup();
+    openAudio.mockRejectedValueOnce(new MusicError('temporal'));
+    openAudio.mockRejectedValueOnce(new MusicError('bloqueo'));
+    await start('a', 'b');
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(queue.current?.title).toBe('a');
+    expect(player.played).toEqual([]);
+    expect(openAudio).toHaveBeenCalledTimes(2);
   });
 });
 

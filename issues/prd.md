@@ -142,8 +142,8 @@ Boty entra en el canal de voz, encuentra la canción que se le pide y reproduce 
 38. Como oyente, quiero que un fallo temporal se reintente una vez, para no perder la canción por un corte puntual.
 39. Como oyente, quiero que un video privado, borrado o bloqueado se salte sin esperar.
 40. Como oyente, quiero que se me avise de qué canción ha fallado y por qué.
-41. Como oyente, quiero que el bot se detenga tras tres canciones fallidas seguidas y conserve la cola.
-42. Como oyente, quiero continuar con `/resume` tras esa parada, para no volver a añadir las canciones.
+41. Como oyente, quiero que el bot se detenga tras tres canciones fallidas seguidas, o al primer bloqueo de YouTube, y conserve la cola.
+42. Como oyente, quiero continuar con `/resume` tras esa parada o tras un bloqueo de YouTube, para no volver a añadir las canciones.
 43. Como oyente, quiero que un fallo al conectar a voz se explique y no gaste canciones de la cola.
 44. Como oyente, quiero que el bot se recupere de un corte breve de voz, para que la música continúe.
 
@@ -201,7 +201,7 @@ Boty entra en el canal de voz, encuentra la canción que se le pide y reproduce 
 | Temporal | Fallo de red, corte del audio, error desconocido | Un reintento a los 2 segundos |
 | Definitivo | Privado, no encontrado, región, miembros, Premium, no estrenado, sin formato | Saltar |
 | Edad | Requiere una cuenta verificada | Saltar e indicar que harían falta cookies |
-| Bloqueo | Comprobación antibots o límite de peticiones | Saltar sin reintentar, porque insistir lo empeora |
+| Bloqueo | Comprobación antibots o límite de peticiones | Detenerse al primero sin reintentar ni saltar, porque insistir lo empeora. La canción sigue como actual y `/resume` la reintenta |
 | Cookies | YouTube considera cerrada la sesión | Avisar en el log y saltar |
 
 **3. Reproductor (se corrige)**
@@ -211,6 +211,7 @@ Boty entra en el canal de voz, encuentra la canción que se le pide y reproduce 
 - Un reintento empieza la canción desde el principio.
 - El contador de fallos seguidos vuelve a cero cuando una canción empieza a sonar correctamente y termina sin error. Los reintentos no suman; `/resume` también lo reinicia.
 - Al tercer fallo seguido, se detiene, conserva las pendientes y lo comunica.
+- Con un bloqueo no se pide nada más a YouTube hasta que alguien use `/resume` o `/skip`; `/play` solo añade a la cola. Si el bloqueo llega al preparar la siguiente, la actual no se corta y la parada ocurre cuando a aquella le toca.
 - El acceso a servidores y canales de Discord se recibe al construirlo, sin sustituir métodos desde fuera.
 
 **4. Conexión de voz (se corrige)**
@@ -226,7 +227,7 @@ Boty entra en el canal de voz, encuentra la canción que se le pide y reproduce 
 - En pausa: 15 minutos.
 - Si coinciden varios plazos, se aplica el que venza antes.
 - Solo reanuda si fue el propio bot quien pausó.
-- Una parada por tres fallos cuenta como "sin nada sonando".
+- Una parada por tres fallos o por un bloqueo cuenta como "sin nada sonando".
 
 **6. Permisos (módulo nuevo)**
 - Una única comprobación compartida: la persona debe estar en el canal de voz del bot.
@@ -272,7 +273,7 @@ No se pasa de fase hasta que sus pruebas y su comprobación en Discord salgan bi
 **Módulos con pruebas:**
 
 - **Cola:** toda la tabla de avance, saltos a la primera, a una intermedia, a la última y a una posición inexistente, vaciado, límite de tamaño y reutilización tras terminar.
-- **Reproductor**, con dobles del servicio de música, la voz y las notificaciones: avance automático, salto, parada durante la carga, avisos atrasados, dos peticiones simultáneas, reintento único, fallo definitivo sin reintento, parada al tercer fallo, reinicio del contador, `/resume` posterior y fallo de conexión sin gastar canciones.
+- **Reproductor**, con dobles del servicio de música, la voz y las notificaciones: avance automático, salto, parada durante la carga, avisos atrasados, dos peticiones simultáneas, reintento único, fallo definitivo sin reintento, parada al tercer fallo, parada al primer bloqueo sin más peticiones, reinicio del contador, `/resume` posterior y fallo de conexión sin gastar canciones.
 - **Presencia e inactividad:** cada plazo, regreso antes del minuto, pausa manual respetada y plazos simultáneos.
 - **Servicio de música**, con un cliente simulado: canciones primero y videos como respaldo, tipos de URL, categorías de error, límite de tiempo, caché y elección de formato.
 - **Permisos:** mismo canal, otro canal, sin canal y bot desconectado.

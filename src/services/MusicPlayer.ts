@@ -82,6 +82,8 @@ interface Session {
   pendingAdds: number;
   /** Canciones fallidas seguidas */
   failures: number;
+  /** YouTube bloqueó una petición: no se pide nada más hasta que alguien use /resume o /skip */
+  blocked?: MusicError;
   /** `audio` es `null` si la preparación falló */
   prepared?: { trackId: string; audio: Promise<TrackAudio | null> };
   prepareTimer?: ReturnType<typeof setTimeout>;
@@ -155,11 +157,17 @@ export class MusicPlayer {
     return (this.sessions.get(guildId)?.pendingAdds ?? 0) > 0;
   }
 
-  /** Empieza la canción actual si no hay ya una sonando o cargando */
+  /** ¿Está parada a la espera de /resume porque YouTube bloqueó una petición? */
+  isStoppedByBlock(guildId: string): boolean {
+    const session = this.sessions.get(guildId);
+    return !!session?.blocked && !session.playback;
+  }
+
+  /** Empieza la canción actual si no hay ya una sonando o cargando, ni un bloqueo */
   async play(guild: Guild): Promise<void> {
     const session = this.session(guild.id);
     session.guild = guild;
-    if (!session.playback) await this.load(guild.id, session);
+    if (!session.playback && !session.blocked) await this.load(guild.id, session);
   }
 
   /**
@@ -177,6 +185,8 @@ export class MusicPlayer {
     const session = this.session(guildId);
     // Una canción que sonaba y se salta ha terminado sin error
     if (wasPlaying) session.failures = 0;
+    // Saltar es pedir que suene otra: se vuelve a intentar pese al bloqueo
+    session.blocked = undefined;
     this.halt(guildId, session);
     this.loadInBackground(guildId, session);
     return { current: queue.current };
@@ -199,7 +209,7 @@ export class MusicPlayer {
 
   /**
    * Quita la pausa o, si no hay nada sonando ni cargando, empieza la actual
-   * (tras la parada por fallos). En ambos casos reinicia el contador de fallos.
+   * (tras la parada por fallos o por bloqueo). En ambos casos reinicia el contador de fallos.
    */
   resume(guildId: string): boolean {
     const session = this.sessions.get(guildId);
@@ -207,6 +217,7 @@ export class MusicPlayer {
     if (this.unpausePlayer(guildId)) {
       this.syncPresence(guildId);
     } else if (session && !session.playback && this.queueManager.getQueue(guildId).current) {
+      session.blocked = undefined;
       this.loadInBackground(guildId, session);
     } else {
       return false;
@@ -310,6 +321,8 @@ export class MusicPlayer {
     const track = state.queue.current;
     if (!track) {
       this.discardPrepared(session);
+      // Sin nada que conservar, lo siguiente que se pida puede intentarse
+      session.blocked = undefined;
       state.setPlaybackState('idle');
       this.syncPresence(guildId);
       return;
@@ -320,7 +333,11 @@ export class MusicPlayer {
     this.syncPresence(guildId);
     const since = Date.now();
 
-    const [voice, audio] = await Promise.allSettled([this.connect(guildId, session), this.takeAudio(session, track)]);
+    // Al avanzar con un bloqueo pendiente no se pide el audio: se falla sin tocar YouTube
+    const [voice, audio] = await Promise.allSettled([
+      this.connect(guildId, session),
+      session.blocked ? Promise.reject(session.blocked) : this.takeAudio(session, track),
+    ]);
     const discardAudio = () => {
       if (audio.status === 'fulfilled') audio.value.stream.destroy();
     };
@@ -416,8 +433,9 @@ export class MusicPlayer {
   }
 
   /**
-   * Un fallo temporal se reintenta una vez, desde el principio. En cualquier otro
-   * caso avisa de que la canción falló y pasa a la siguiente.
+   * Con un bloqueo se detiene y conserva la canción. Un fallo temporal se reintenta una
+   * vez, desde el principio. En cualquier otro caso avisa de que la canción falló y pasa
+   * a la siguiente.
    */
   private async fail(
     guildId: string,
@@ -431,6 +449,11 @@ export class MusicPlayer {
 
     const musicError = toMusicError(error);
     console.error(`[MusicPlayer] Error (${musicError.category}) en pista guild ${guildId}:`, error);
+    if (musicError.category === 'bloqueo') {
+      session.blocked = musicError;
+      await this.holdBlocked(guildId, session, track, musicError);
+      return;
+    }
     if (musicError.category === 'temporal' && !playback.isRetry) {
       this.retryLater(guildId, session);
       return;
@@ -456,6 +479,23 @@ export class MusicPlayer {
     }
 
     await this.notify(guildId, { content });
+  }
+
+  /**
+   * Parada por bloqueo: cada salto sería otra petición a YouTube, así que la canción se
+   * queda como actual y no se pierde ninguna.
+   */
+  private async holdBlocked(guildId: string, session: Session, track: QueueTrack, error: MusicError): Promise<void> {
+    this.discardPrepared(session);
+    const state = this.queueManager.getState(guildId);
+    state.setPlaybackState('idle');
+    this.syncPresence(guildId);
+    await this.notify(guildId, {
+      content:
+        `❌ No se pudo reproducir **${track.title}**: ${error.message}\n` +
+        '⏹️ Me detengo para no empeorar el bloqueo. No se pierde ninguna canción ' +
+        `(${state.queue.length + 1} en cola): espera un rato y usa \`/resume\` para continuar.`,
+    });
   }
 
   /**
@@ -547,6 +587,8 @@ export class MusicPlayer {
     session.prepared = undefined;
     const audio = await prepared.audio;
     if (audio && !audio.stream.destroyed) return audio;
+    // La preparación acaba de descubrir un bloqueo: abrirlo de nuevo sería otra petición
+    if (session.blocked) throw session.blocked;
     return this.openAudio(track);
   }
 
@@ -566,7 +608,16 @@ export class MusicPlayer {
     const { current } = queue;
     const resource = session.playback?.resource;
     // Un directo no tiene final previsto
-    if (!next || session.prepared || !resource || !current || current.raw?.isLive || current.duration <= 0) return;
+    if (
+      !next ||
+      session.blocked ||
+      session.prepared ||
+      !resource ||
+      !current ||
+      current.raw?.isLive ||
+      current.duration <= 0
+    )
+      return;
 
     const wait = current.duration * 1000 - resource.playbackDuration - PREPARE_LEAD_MS;
     if (wait > 0) {
@@ -579,6 +630,9 @@ export class MusicPlayer {
       trackId: next.id,
       audio: this.openAudio(next).catch((error) => {
         console.warn(`[MusicPlayer] No se pudo preparar la siguiente en guild ${guildId}:`, error);
+        // La actual sigue sonando; el bloqueo se atiende cuando le toque a esta
+        const musicError = toMusicError(error);
+        if (musicError.category === 'bloqueo') session.blocked = musicError;
         return null;
       }),
     };
