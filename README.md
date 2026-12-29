@@ -47,6 +47,79 @@ No hace falta instalar FFmpeg: viene con la dependencia `ffmpeg-static`.
 
 Al conectarse registra los slash commands de forma global. Con `NODE_ENV=production` no lo hace: ejecuta `npm run deploy:commands` la primera vez y cada vez que cambien los comandos.
 
+## Ejecutar como servicio
+
+Opcional. El repositorio incluye una unidad de **systemd de usuario** (`deploy/boty.service`) que arranca el bot al iniciar sesión y lo vuelve a levantar si se cae con error. No es un servicio de sistema y no necesita root ni Docker.
+
+> **No ejecutes `npm start` mientras el servicio está activo.** Dos instancias con el mismo token se pisan entre sí en Discord y en los canales de voz.
+
+Los secretos siguen en `.env`: la unidad no los contiene.
+
+### Instalar
+
+Desde la raíz del repositorio, con `.env` y las dependencias ya preparados:
+
+```bash
+PROYECTO=$(pwd | sed -e 's/[\\&|]/\\&/g' -e 's/%/%%/g')
+NODE=$(command -v node | sed -e 's/[\\&|]/\\&/g')
+mkdir -p ~/.config/systemd/user
+sed -e "s|@PROYECTO@|$PROYECTO|" -e "s|@NODE@|$NODE|" deploy/boty.service > ~/.config/systemd/user/boty.service
+systemctl --user daemon-reload
+systemctl --user enable --now boty
+```
+
+El `sed` rellena la carpeta del proyecto y la ruta de Node. Las rutas con espacios funcionan. Si mueves el repositorio o cambias de versión de Node, vuelve a ejecutar el `sed` y `daemon-reload`.
+
+### Uso diario
+
+| Acción | Comando |
+| --- | --- |
+| Arrancar | `systemctl --user start boty` |
+| Parar | `systemctl --user stop boty` |
+| Reiniciar (tras cambiar código o dependencias) | `systemctl --user restart boty` |
+| Ver el estado | `systemctl --user status boty` |
+| Ver los logs | `journalctl --user -u boty` (últimas líneas: `-n 100`; en directo: `-f`) |
+
+Parar con `stop` envía SIGTERM: el bot cierra sus canales de voz y sale con código 0. Ese código no hace que systemd lo reinicie.
+
+### Desinstalar
+
+```bash
+systemctl --user disable --now boty
+systemctl --user reset-failed boty
+rm ~/.config/systemd/user/boty.service
+systemctl --user daemon-reload
+```
+
+### Si deja de reintentar
+
+Si el bot falla 5 veces en 5 minutos, systemd lo da por perdido y el estado queda en `failed` (`start-limit-hit`). Es lo esperado ante un fallo permanente, como un `DISCORD_TOKEN` inválido o una configuración mal escrita. Mira la causa antes de volver a intentarlo:
+
+```bash
+journalctl --user -u boty -n 50
+```
+
+Cuando la hayas corregido:
+
+```bash
+systemctl --user reset-failed boty
+systemctl --user start boty
+```
+
+### Arranque sin red
+
+Por defecto el servicio arranca al iniciar sesión, cuando la red suele estar lista. Si el equipo arranca sin red y el servicio se levanta antes de que haya conexión, los 5 intentos (uno cada 10 segundos) pueden agotarse en menos de un minuto: el servicio queda en `failed` y no vuelve a intentarlo solo. Systemd de usuario no puede esperar a `network-online.target`, así que no hay espera automática. Para recuperarlo, usa los dos comandos de «Si deja de reintentar».
+
+### Sin sesión iniciada (opcional)
+
+Por defecto el servicio solo corre mientras hay una sesión iniciada con tu usuario. Para que arranque al encender el equipo y siga activo sin sesión:
+
+```bash
+loginctl enable-linger "$USER"
+```
+
+Puede pedir autorización. Con linger activo, el arranque sin red es el caso que hay que vigilar, como se explica arriba.
+
 ## Comandos
 
 | Comando | Qué hace |

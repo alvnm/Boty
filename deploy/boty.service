@@ -1,0 +1,27 @@
+# Unidad de systemd de USUARIO para Boty. No es de sistema: no necesita root.
+# Instalación y uso: ver la sección «Ejecutar como servicio» del README.
+# Los valores entre @...@ los rellena el README al copiar el archivo; no los edites a mano aquí.
+
+[Unit]
+Description=Boty, bot de música para Discord
+# Tras 5 arranques fallidos en 5 minutos, systemd deja de reintentar.
+# Cada intento tarda RestartSec (10 s) más unos segundos en fallar: 5 intentos
+# caben de sobra en 300 s, así que el límite sí se alcanza.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Carpeta del proyecto: desde aquí se leen .env y cookies.txt, y las rutas relativas.
+WorkingDirectory=@PROYECTO@
+# node directamente, sin npm: así SIGTERM llega al proceso del bot y su código de salida se conserva.
+# --import tsx carga el loader de tsx en el mismo proceso (no lanza un proceso hijo).
+ExecStart=@NODE@ --import tsx src/index.ts
+# Reinicia tras código de salida 1 o señal de fallo. Una parada normal (SIGTERM, código 0) no reinicia.
+Restart=on-failure
+RestartSec=10
+# Los secretos no van aquí: dotenv los lee de .env en WorkingDirectory.
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
