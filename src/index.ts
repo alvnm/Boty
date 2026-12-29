@@ -1,7 +1,8 @@
 // ===== PUNTO DE ENTRADA PRINCIPAL =====
 import 'dotenv/config';
-import { Client, GatewayIntentBits, TextChannel } from 'discord.js';
+import { TextChannel } from 'discord.js';
 import { loadConfig, getConfig } from '@/config/index.js';
+import { createClient } from '@/client/createClient.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
 import { MusicPlayer } from '@/services/MusicPlayer.js';
@@ -19,11 +20,7 @@ const config = getConfig();
 applyLogLevel(console, config.LOG_LEVEL);
 
 // ===== CLIENTE DISCORD =====
-// Solo intents no privilegiados: los comandos llegan como interacciones y el bot
-// solo escucha cambios de voz. No se lee el contenido de los mensajes.
-const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
-});
+const client = createClient();
 
 // ===== SERVICIOS =====
 const musicService = new YTMusicService({
