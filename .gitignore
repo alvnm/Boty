@@ -34,3 +34,5 @@ coverage/
 
 # TypeScript cache
 *.tsbuildinfo
+# Copias de seguridad de editores y archivos acabados en ~
+*~

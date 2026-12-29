@@ -21,10 +21,8 @@ export default [
     rules: {
       ...tsPlugin.configs['eslint-recommended'].overrides[0].rules,
       ...tsPlugin.configs.recommended.rules,
-      // Pendientes de los issues 003-005 (servicio de música, cola, reproductor e inyección de dependencias).
-      // Se bajan a aviso para no bloquear `npm run lint`; se deben volver a subir a error al cerrarlos.
-      '@typescript-eslint/no-unused-vars': 'warn',
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unused-vars': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
     },
   },
 ];
