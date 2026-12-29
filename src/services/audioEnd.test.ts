@@ -31,11 +31,12 @@ vi.mock('@discordjs/voice', async (importOriginal) => {
 const GUILD = { id: 'guild-1', voiceAdapterCreator: () => ({}) } as unknown as Guild;
 
 /** Un elemento EBML; sin `data`, un contenedor de tamaño desconocido */
-const element = (id: string, data?: Buffer) => Buffer.concat([
-  Buffer.from(id, 'hex'),
-  data ? Buffer.from([0x80 | data.length]) : Buffer.from('01ffffffffffffff', 'hex'),
-  data ?? Buffer.alloc(0),
-]);
+const element = (id: string, data?: Buffer) =>
+  Buffer.concat([
+    Buffer.from(id, 'hex'),
+    data ? Buffer.from([0x80 | data.length]) : Buffer.from('01ffffffffffffff', 'hex'),
+    data ?? Buffer.alloc(0),
+  ]);
 /** Cabecera de un WebM con una sola pista de audio Opus */
 const HEADER = Buffer.concat([
   element('1a45dfa3', Buffer.alloc(0)),
@@ -48,9 +49,8 @@ const HEADER = Buffer.concat([
   element('1f43b675'),
 ]);
 /** `ms` de audio, en bloques de 20 ms */
-const audio = (ms: number) => Buffer.concat(
-  Array.from({ length: ms / 20 }, () => element('a3', Buffer.from('81000080f8fffe', 'hex'))),
-);
+const audio = (ms: number) =>
+  Buffer.concat(Array.from({ length: ms / 20 }, () => element('a3', Buffer.from('81000080f8fffe', 'hex'))));
 
 /** Conexión siempre lista que acepta y descarta los paquetes */
 function fakeConnection() {
@@ -60,7 +60,9 @@ function fakeConnection() {
     prepareAudioPacket: () => {},
     dispatchAudio: () => true,
     setSpeaking: () => {},
-    destroy: () => { connection.state = { status: 'destroyed' }; },
+    destroy: () => {
+      connection.state = { status: 'destroyed' };
+    },
   });
   queueMicrotask(() => {
     connection.state = { status: 'ready' };
@@ -91,10 +93,13 @@ function setup(source: (title: string, stream: PassThrough) => void, { loop = 'o
     voiceManager,
     musicService: { openAudio } as unknown as IMusicService,
     hasListeners: () => true,
-    getChannel: async () => ({
-      isTextBased: () => true,
-      send: async (message: { content?: string }) => { messages.push(message); },
-    }) as unknown as TextChannel,
+    getChannel: async () =>
+      ({
+        isTextBased: () => true,
+        send: async (message: { content?: string }) => {
+          messages.push(message);
+        },
+      }) as unknown as TextChannel,
   });
   cleanup = () => musicPlayer.close(GUILD.id, 'stop');
 
@@ -103,10 +108,19 @@ function setup(source: (title: string, stream: PassThrough) => void, { loop = 'o
     queueManager.getState(GUILD.id).setTextChannelId('texto-1');
     queueManager.getState(GUILD.id).updateVoiceState({ channelId: 'voz-1' });
     queue().setLoopMode(loop);
-    await musicPlayer.add(GUILD, async () => titles.map((title) => createTrack({
-      title, author: 'Artista', duration: 100, source: 'youtube_music',
-      url: `https://music.youtube.com/watch?v=${title}`, requestedBy: 'user-1', requestedAt: 0,
-    })));
+    await musicPlayer.add(GUILD, async () =>
+      titles.map((title) =>
+        createTrack({
+          title,
+          author: 'Artista',
+          duration: 100,
+          source: 'youtube_music',
+          url: `https://music.youtube.com/watch?v=${title}`,
+          requestedBy: 'user-1',
+          requestedAt: 0,
+        }),
+      ),
+    );
     await musicPlayer.play(GUILD);
   };
   const current = () => queue().current?.title;

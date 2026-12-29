@@ -51,8 +51,10 @@ describe('decideVoiceAccess', () => {
   });
 
   it('bot desconectado y quien pide en un canal: solo se trae si el comando puede', () => {
-    expect(decideVoiceAccess({ userChannelId: 'B', botChannelId: undefined, canBring: true }))
-      .toEqual({ allowed: true, bringTo: 'B' });
+    expect(decideVoiceAccess({ userChannelId: 'B', botChannelId: undefined, canBring: true })).toEqual({
+      allowed: true,
+      bringTo: 'B',
+    });
 
     const decision = decideVoiceAccess({ userChannelId: 'B', botChannelId: undefined, canBring: false });
     expect(decision).toMatchObject({ allowed: false });

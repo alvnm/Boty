@@ -11,17 +11,14 @@ const emptyAsMissing = (value: unknown): unknown =>
 
 const envSchema = z.object({
   DISCORD_TOKEN: z.string().trim().min(1, 'DISCORD_TOKEN es obligatorio'),
-  DISCORD_CLIENT_ID: z.string().trim().regex(/^\d{17,20}$/, 'DISCORD_CLIENT_ID debe ser un snowflake válido'),
+  DISCORD_CLIENT_ID: z
+    .string()
+    .trim()
+    .regex(/^\d{17,20}$/, 'DISCORD_CLIENT_ID debe ser un snowflake válido'),
   YTMUSIC_COOKIES: z.preprocess(emptyAsMissing, z.string().optional()),
   YTMUSIC_COOKIES_FILE: z.preprocess(emptyAsMissing, z.string().optional()),
-  LOG_LEVEL: z.preprocess(
-    emptyAsMissing,
-    z.enum(['debug', 'info', 'warn', 'error']).default('info'),
-  ),
-  MAX_QUEUE_SIZE: z.preprocess(
-    emptyAsMissing,
-    z.coerce.number().int().min(0).default(200),
-  ),
+  LOG_LEVEL: z.preprocess(emptyAsMissing, z.enum(['debug', 'info', 'warn', 'error']).default('info')),
+  MAX_QUEUE_SIZE: z.preprocess(emptyAsMissing, z.coerce.number().int().min(0).default(200)),
   VOICE_IDLE_TIMEOUT: z.preprocess(
     emptyAsMissing,
     z.coerce
@@ -31,10 +28,7 @@ const envSchema = z.object({
       .max(MAX_TIMEOUT_MS, `VOICE_IDLE_TIMEOUT no puede superar ${MAX_TIMEOUT_MS} ms (unos 24,8 días)`)
       .default(300_000),
   ),
-  DEFAULT_VOLUME: z.preprocess(
-    emptyAsMissing,
-    z.coerce.number().min(0).max(1).default(0.5),
-  ),
+  DEFAULT_VOLUME: z.preprocess(emptyAsMissing, z.coerce.number().min(0).max(1).default(0.5)),
 });
 
 let cachedConfig: EnvConfig | null = null;
@@ -47,7 +41,7 @@ export function parseConfig(env: Record<string, string | undefined>): EnvConfig 
   const result = envSchema.safeParse(env);
 
   if (!result.success) {
-    const errors = result.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('\n');
+    const errors = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Configuración inválida:\n${errors}`);
   }
 

@@ -113,7 +113,9 @@ export class VoiceConnectionManager {
     } catch (error) {
       const code = lastCloseCode() ?? 'ninguno';
       const status = connection.state.status;
-      console.error(`[VoiceConnectionManager] No se pudo conectar en guild ${guildId}: estado ${status}, código de cierre ${code}`);
+      console.error(
+        `[VoiceConnectionManager] No se pudo conectar en guild ${guildId}: estado ${status}, código de cierre ${code}`,
+      );
       if (status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       if (this.connections.get(guildId) === connection) this.connections.delete(guildId);
       throw new Error(
@@ -242,8 +244,10 @@ export class VoiceConnectionManager {
     const rejoin = setInterval(() => {
       const { state: current } = connection;
       // Tras un 4014 (WebSocketClose) no se vuelve a entrar: puede haber sido una expulsión
-      if (current.status === VoiceConnectionStatus.Disconnected
-        && current.reason !== VoiceConnectionDisconnectReason.WebSocketClose) {
+      if (
+        current.status === VoiceConnectionStatus.Disconnected &&
+        current.reason !== VoiceConnectionDisconnectReason.WebSocketClose
+      ) {
         connection.rejoin();
       }
     }, this.options.rejoinDelay);

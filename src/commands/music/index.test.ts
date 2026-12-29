@@ -14,7 +14,16 @@ afterEach(() => {
 describe('comandos de música', () => {
   it('las definiciones están disponibles sin dependencias (para el despliegue)', () => {
     expect(musicCommandData.map((data) => data.toJSON().name)).toEqual([
-      'play', 'pause', 'resume', 'skip', 'stop', 'queue', 'nowplaying', 'volume', 'loop', 'clear',
+      'play',
+      'pause',
+      'resume',
+      'skip',
+      'stop',
+      'queue',
+      'nowplaying',
+      'volume',
+      'loop',
+      'clear',
     ]);
   });
 

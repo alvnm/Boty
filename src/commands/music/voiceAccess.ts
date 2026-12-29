@@ -19,16 +19,18 @@ export function botChannelOf(bot: BotVoiceInfo, busy: boolean): string | undefin
   return joining ? bot.channelId : undefined;
 }
 
-export type VoiceDecision =
-  | { allowed: true; bringTo?: string }
-  | { allowed: false; message: string };
+export type VoiceDecision = { allowed: true; bringTo?: string } | { allowed: false; message: string };
 
 /**
  * Decide si quien usa el comando puede controlar al bot.
  * - Con el bot en un canal: solo quien esté en ese mismo canal.
  * - Sin canal: solo /play (o /resume, si hay algo que continuar) puede traerlo, al canal de quien lo pide.
  */
-export function decideVoiceAccess({ userChannelId, botChannelId, canBring }: {
+export function decideVoiceAccess({
+  userChannelId,
+  botChannelId,
+  canBring,
+}: {
   userChannelId: string | null;
   botChannelId?: string;
   canBring: boolean;
@@ -80,11 +82,14 @@ export async function guardVoiceAccess(
 
   const decision = decideVoiceAccess({
     userChannelId,
-    botChannelId: botChannelOf({
-      connected: state.voiceState.connected,
-      connecting: state.connecting,
-      channelId: state.voiceState.channelId,
-    }, deps.musicPlayer.isBusy(guildId)),
+    botChannelId: botChannelOf(
+      {
+        connected: state.voiceState.connected,
+        connecting: state.connecting,
+        channelId: state.voiceState.channelId,
+      },
+      deps.musicPlayer.isBusy(guildId),
+    ),
     canBring,
   });
 

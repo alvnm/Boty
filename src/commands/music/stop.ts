@@ -30,7 +30,7 @@ async function execute(deps: StopCommandDeps, interaction: ChatInputCommandInter
   await deps.musicPlayer.close(guildId, 'stop');
 
   const embed = new EmbedBuilder()
-    .setColor(0xED4245)
+    .setColor(0xed4245)
     .setTitle('⏹️ Reproducción detenida')
     .setDescription('Cola limpiada y bot desconectado del canal de voz.')
     .setTimestamp();

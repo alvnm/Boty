@@ -39,7 +39,12 @@ describe('createShutdown', () => {
 
   it('una excepción mientras el apagado normal está en curso sale con código 1 y no cierra dos veces', async () => {
     let finish!: () => void;
-    const closeSessions = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    const closeSessions = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
     const { shutdown, exit } = dependencies({ closeSessions });
 
     const normal = shutdown(0);
@@ -54,7 +59,12 @@ describe('createShutdown', () => {
 
   it('un SIGINT repetido durante el apagado no vuelve a cerrar ni cambia el código', async () => {
     let finish!: () => void;
-    const closeSessions = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    const closeSessions = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
     const { shutdown, exit } = dependencies({ closeSessions });
 
     const first = shutdown(0);

@@ -1,5 +1,12 @@
 // ===== COMANDO /play =====
-import { SlashCommandBuilder, ChatInputCommandInteraction, AutocompleteInteraction, GuildMember, EmbedBuilder, MessageFlags } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  ChatInputCommandInteraction,
+  AutocompleteInteraction,
+  GuildMember,
+  EmbedBuilder,
+  MessageFlags,
+} from 'discord.js';
 import type { CommandModule } from '@/types/command.js';
 import type { IMusicService } from '@/services/YTMusicService.js';
 import { QueueManager } from '@/services/QueueManager.js';
@@ -17,18 +24,18 @@ export interface PlayCommandDeps {
 export const playData = new SlashCommandBuilder()
   .setName('play')
   .setDescription('Reproduce una canción o playlist de YouTube/YouTube Music')
-  .addStringOption(option =>
+  .addStringOption((option) =>
     option
       .setName('query')
       .setDescription('Nombre de la canción o URL de un video o playlist de YouTube/YT Music')
       .setRequired(true)
-      .setAutocomplete(true)
+      .setAutocomplete(true),
   )
-  .addBooleanOption(option =>
+  .addBooleanOption((option) =>
     option
       .setName('next')
       .setDescription('Reproducir como siguiente (insertar después de la actual)')
-      .setRequired(false)
+      .setRequired(false),
   );
 
 /** Con o sin `https://`, para no buscar como texto un enlace pegado */
@@ -44,9 +51,8 @@ async function autocomplete(deps: PlayCommandDeps, interaction: AutocompleteInte
   const query = URL_QUERY.test(raw) ? '' : sanitizeSearchQuery(raw);
 
   // Una sola respuesta por interacción: el resultado se decide antes y se envía al final
-  const choices = query.length < 2 || URL_QUERY.test(query)
-    ? []
-    : await suggestChoices(deps, query, interaction.user.id);
+  const choices =
+    query.length < 2 || URL_QUERY.test(query) ? [] : await suggestChoices(deps, query, interaction.user.id);
 
   try {
     await interaction.respond(choices);
@@ -57,7 +63,11 @@ async function autocomplete(deps: PlayCommandDeps, interaction: AutocompleteInte
 }
 
 /** Opciones válidas para Discord: nombre y valor de 1 a 100 caracteres */
-async function suggestChoices(deps: PlayCommandDeps, query: string, userId: string): Promise<{ name: string; value: string }[]> {
+async function suggestChoices(
+  deps: PlayCommandDeps,
+  query: string,
+  userId: string,
+): Promise<{ name: string; value: string }[]> {
   try {
     const tracks = await deps.musicService.suggest(query, userId, SUGGESTION_LIMIT);
     return tracks
@@ -102,7 +112,8 @@ async function execute(deps: PlayCommandDeps, interaction: ChatInputCommandInter
   const permissions = voiceChannel.permissionsFor(interaction.client.user!);
   if (!permissions?.has(['ViewChannel', 'Connect', 'Speak'])) {
     await interaction.reply({
-      content: '❌ No tengo permiso para entrar o hablar en tu canal. Pide que me den «Ver canal», «Conectar» y «Hablar».',
+      content:
+        '❌ No tengo permiso para entrar o hablar en tu canal. Pide que me den «Ver canal», «Conectar» y «Hablar».',
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -118,12 +129,16 @@ async function execute(deps: PlayCommandDeps, interaction: ChatInputCommandInter
   state.setTextChannelId(interaction.channelId);
 
   try {
-    const result = await deps.musicPlayer.add(interaction.guild!, async () => {
-      await confirmed;
-      if (isUrl) return deps.musicService.resolveUrl(query, interaction.user.id);
-      const songs = await deps.musicService.search(query, interaction.user.id, 1);
-      return songs.slice(0, 1);
-    }, { next: playNext });
+    const result = await deps.musicPlayer.add(
+      interaction.guild!,
+      async () => {
+        await confirmed;
+        if (isUrl) return deps.musicService.resolveUrl(query, interaction.user.id);
+        const songs = await deps.musicService.search(query, interaction.user.id, 1);
+        return songs.slice(0, 1);
+      },
+      { next: playNext },
+    );
 
     if (result.status !== 'added') {
       const reasons = {
@@ -141,7 +156,6 @@ async function execute(deps: PlayCommandDeps, interaction: ChatInputCommandInter
     const playing = deps.musicPlayer.play(interaction.guild!);
     await interaction.editReply({ embeds: [embed] });
     await playing;
-
   } catch (error) {
     console.error('[Command/play] Error:', error);
     await interaction.editReply({
@@ -167,13 +181,13 @@ function buildAddedEmbed(
   }
 
   return new EmbedBuilder()
-    .setColor(0x1DB954)
+    .setColor(0x1db954)
     .setTitle(title)
     .setDescription(description)
     .addFields(
       { name: '⏱️ Duración', value: formatTrackDuration(track), inline: true },
       { name: '📋 Posición', value: position === 0 ? 'Actual' : `${position}`, inline: true },
-      { name: '👤 Pedida por', value: `<@${userId}>`, inline: true }
+      { name: '👤 Pedida por', value: `<@${userId}>`, inline: true },
     )
     .setThumbnail(track.thumbnail ?? null)
     .setTimestamp();

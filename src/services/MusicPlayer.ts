@@ -39,8 +39,9 @@ export type CloseReason = 'stop' | 'idle' | 'empty-channel' | 'kicked' | 'connec
 
 /** Aviso al canal de texto según el motivo; sin entrada, se cierra en silencio */
 const CLOSE_NOTICES: Partial<Record<CloseReason, string>> = {
-  'connection-lost': '❌ Perdí la conexión de voz y no pude recuperarla. He salido y vaciado la cola; '
-    + 'usa `/play` para volver a empezar.',
+  'connection-lost':
+    '❌ Perdí la conexión de voz y no pude recuperarla. He salido y vaciado la cola; ' +
+    'usa `/play` para volver a empezar.',
 };
 
 /** Con cuánto tiempo de sobra se abre el audio de la siguiente canción */
@@ -118,23 +119,25 @@ export class MusicPlayer {
     const resolved = timed('buscar', resolve);
     resolved.catch(() => {}); // se atiende al llegar su turno
 
-    const result = session.adding.then(async (): Promise<AddResult> => {
-      const tracks = await resolved;
-      if (this.sessions.get(guildId) !== session) return { status: 'cancelled' };
-      const [track] = tracks;
-      if (!track) return { status: 'not-found' };
+    const result = session.adding
+      .then(async (): Promise<AddResult> => {
+        const tracks = await resolved;
+        if (this.sessions.get(guildId) !== session) return { status: 'cancelled' };
+        const [track] = tracks;
+        if (!track) return { status: 'not-found' };
 
-      const queue = this.queueManager.getQueue(guildId);
-      const added = next ? queue.insertNext(tracks) : queue.add(tracks);
-      if (added === 0) return { status: 'full' };
+        const queue = this.queueManager.getQueue(guildId);
+        const added = next ? queue.insertNext(tracks) : queue.add(tracks);
+        if (added === 0) return { status: 'full' };
 
-      this.syncPreparation(guildId);
-      const position = queue.upcoming.findIndex((t) => t.id === track.id) + 1;
-      return { status: 'added', track, position, added, total: tracks.length };
-    }).finally(() => {
-      session.pendingAdds--;
-      this.syncPresence(guildId);
-    });
+        this.syncPreparation(guildId);
+        const position = queue.upcoming.findIndex((t) => t.id === track.id) + 1;
+        return { status: 'added', track, position, added, total: tracks.length };
+      })
+      .finally(() => {
+        session.pendingAdds--;
+        this.syncPresence(guildId);
+      });
 
     session.adding = result.catch(() => {});
     return result;
@@ -310,10 +313,7 @@ export class MusicPlayer {
     this.syncPresence(guildId);
     const since = Date.now();
 
-    const [voice, audio] = await Promise.allSettled([
-      this.connect(guildId, session),
-      this.takeAudio(session, track),
-    ]);
+    const [voice, audio] = await Promise.allSettled([this.connect(guildId, session), this.takeAudio(session, track)]);
     const discardAudio = () => {
       if (audio.status === 'fulfilled') audio.value.stream.destroy();
     };
@@ -441,8 +441,9 @@ export class MusicPlayer {
       this.discardPrepared(session);
       this.queueManager.getState(guildId).setPlaybackState('idle');
       this.syncPresence(guildId);
-      content += `\n⏹️ Han fallado ${MAX_FAILURES} canciones seguidas y me detengo. `
-        + `La cola se conserva (${queue.length + 1} canción(es)): usa \`/resume\` para continuar.`;
+      content +=
+        `\n⏹️ Han fallado ${MAX_FAILURES} canciones seguidas y me detengo. ` +
+        `La cola se conserva (${queue.length + 1} canción(es)): usa \`/resume\` para continuar.`;
     } else {
       this.loadInBackground(guildId, session);
     }
@@ -513,7 +514,9 @@ export class MusicPlayer {
       // El canal pudo vaciarse mientras se conectaba
       this.syncPresence(guildId);
       return connected;
-    }).finally(() => { session.connecting = undefined; });
+    }).finally(() => {
+      session.connecting = undefined;
+    });
     return session.connecting;
   }
 
@@ -601,18 +604,22 @@ export class MusicPlayer {
   }
 
   private buildNowPlayingEmbed(track: QueueTrack, queue: Queue): object {
-    const sourceLabel = track.source === 'youtube_music' ? '🎵 YouTube Music' :
-                       track.source === 'youtube' ? '▶️ YouTube' : '❓';
+    const sourceLabel =
+      track.source === 'youtube_music' ? '🎵 YouTube Music' : track.source === 'youtube' ? '▶️ YouTube' : '❓';
 
     return {
-      color: 0x1DB954,
+      color: 0x1db954,
       title: '🎶 Reproduciendo ahora',
       description: `**[${track.title}](${track.url})**\n${track.author}`,
       thumbnail: track.thumbnail ? { url: track.thumbnail } : undefined,
       fields: [
         { name: '⏱️ Duración', value: formatTrackDuration(track), inline: true },
         { name: '🔊 Volumen', value: `${Math.round(queue.volume * 100)}%`, inline: true },
-        { name: '🔁 Bucle', value: queue.loopMode === 'off' ? 'Apagado' : queue.loopMode === 'track' ? 'Pista' : 'Cola', inline: true },
+        {
+          name: '🔁 Bucle',
+          value: queue.loopMode === 'off' ? 'Apagado' : queue.loopMode === 'track' ? 'Pista' : 'Cola',
+          inline: true,
+        },
         { name: '📋 Pendientes', value: `${queue.length} pista(s)`, inline: true },
         { name: '🎵 Fuente', value: sourceLabel, inline: true },
         { name: '👤 Pedida por', value: `<@${track.requestedBy}>`, inline: true },

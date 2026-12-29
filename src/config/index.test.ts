@@ -65,9 +65,7 @@ describe('parseConfig', () => {
   });
 
   it('rechaza un VOICE_IDLE_TIMEOUT por encima del máximo con un mensaje claro', () => {
-    expect(() => parseConfig({ ...base, VOICE_IDLE_TIMEOUT: '2147483648' })).toThrow(
-      /VOICE_IDLE_TIMEOUT.*2147483647/,
-    );
+    expect(() => parseConfig({ ...base, VOICE_IDLE_TIMEOUT: '2147483648' })).toThrow(/VOICE_IDLE_TIMEOUT.*2147483647/);
   });
 
   it('rechaza un VOICE_IDLE_TIMEOUT por debajo del mínimo', () => {

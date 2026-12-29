@@ -24,7 +24,9 @@ function setup({ idleTimeoutMs = 5 * MINUTE } = {}) {
       now.activity = 'playing';
       return true;
     },
-    leave: (reason) => { log.push(`leave:${reason}`); },
+    leave: (reason) => {
+      log.push(`leave:${reason}`);
+    },
   });
   const say = (change: Partial<typeof now> = {}) => {
     Object.assign(now, change);
@@ -36,8 +38,12 @@ function setup({ idleTimeoutMs = 5 * MINUTE } = {}) {
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
-beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('canal sin humanos', () => {
   it('pausa al momento y sale al cabo de 1 minuto', async () => {

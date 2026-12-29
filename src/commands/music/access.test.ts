@@ -13,8 +13,13 @@ const OTHER_CHANNEL = 'voz-B';
 
 function song(n: number) {
   return createTrack({
-    title: `Canción ${n}`, author: 'Artista', duration: 100, source: 'youtube_music',
-    url: `https://music.youtube.com/watch?v=${n}`, requestedBy: 'user-1', requestedAt: 0,
+    title: `Canción ${n}`,
+    author: 'Artista',
+    duration: 100,
+    source: 'youtube_music',
+    url: `https://music.youtube.com/watch?v=${n}`,
+    requestedBy: 'user-1',
+    requestedAt: 0,
   });
 }
 
@@ -24,7 +29,9 @@ function setup() {
     queueManager,
     voiceManager: {
       getPlayer: () => undefined,
-      connect: vi.fn(async () => { throw new Error('sin voz'); }),
+      connect: vi.fn(async () => {
+        throw new Error('sin voz');
+      }),
       disconnect: vi.fn(async () => {}),
     } as unknown as VoiceConnectionManager,
     musicService: {
@@ -71,9 +78,15 @@ function setup() {
   };
 
   /** Ejecuta un comando como si lo pidiera alguien en `channelId` (o fuera de voz si es null) */
-  const run = async (name: string, channelId: string | null, options: Partial<{
-    integer: number | null; string: string | null; boolean: boolean | null;
-  }> = {}) => {
+  const run = async (
+    name: string,
+    channelId: string | null,
+    options: Partial<{
+      integer: number | null;
+      string: string | null;
+      boolean: boolean | null;
+    }> = {},
+  ) => {
     const command = commands.find((c) => c.data.name === name)!;
     const replies: Reply[] = [];
     await command.execute({
@@ -85,12 +98,16 @@ function setup() {
       member: { voice: { channel: channelId ? { id: channelId, permissionsFor: () => ({ has: () => true }) } : null } },
       options: {
         getInteger: () => options.integer ?? null,
-        getString: (name: string) => (name === 'query' ? options.string ?? 'cancion' : options.string ?? null),
+        getString: (name: string) => (name === 'query' ? (options.string ?? 'cancion') : (options.string ?? null)),
         getBoolean: () => options.boolean ?? null,
       },
-      reply: async (value: Reply) => { replies.push(value); },
+      reply: async (value: Reply) => {
+        replies.push(value);
+      },
       deferReply: async () => {},
-      editReply: async (value: Reply) => { replies.push(value); },
+      editReply: async (value: Reply) => {
+        replies.push(value);
+      },
     } as unknown as ChatInputCommandInteraction);
     return replies;
   };
@@ -114,7 +131,12 @@ afterEach(() => {
 type Reply = { content?: string; flags?: number; embeds?: { toJSON(): { title?: string } }[] };
 
 /** Los comandos que actúan rechazan a quien está en otro canal sin cambiar nada */
-const ACTING: { name: string; command: string; options?: Parameters<ReturnType<typeof setup>['run']>[2]; spy: string }[] = [
+const ACTING: {
+  name: string;
+  command: string;
+  options?: Parameters<ReturnType<typeof setup>['run']>[2];
+  spy: string;
+}[] = [
   { name: '/skip', command: 'skip', spy: 'skip' },
   { name: '/stop', command: 'stop', spy: 'close' },
   { name: '/pause', command: 'pause', spy: 'pause' },
@@ -126,17 +148,20 @@ const ACTING: { name: string; command: string; options?: Parameters<ReturnType<t
 ];
 
 describe('los ocho comandos que actúan', () => {
-  it.each(ACTING)('$name desde otro canal se rechaza en efímero y no cambia nada', async ({ command, options, spy }) => {
-    const { spies, snapshot, run } = setup();
-    const before = snapshot();
+  it.each(ACTING)(
+    '$name desde otro canal se rechaza en efímero y no cambia nada',
+    async ({ command, options, spy }) => {
+      const { spies, snapshot, run } = setup();
+      const before = snapshot();
 
-    const [reply] = await run(command, OTHER_CHANNEL, options);
+      const [reply] = await run(command, OTHER_CHANNEL, options);
 
-    expect(reply.flags).toBe(MessageFlags.Ephemeral);
-    expect(reply.content).toContain('otro canal de voz');
-    expect(snapshot()).toEqual(before);
-    expect(spies[spy as keyof typeof spies]).not.toHaveBeenCalled();
-  });
+      expect(reply.flags).toBe(MessageFlags.Ephemeral);
+      expect(reply.content).toContain('otro canal de voz');
+      expect(snapshot()).toEqual(before);
+      expect(spies[spy as keyof typeof spies]).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(ACTING)('$name fuera de cualquier canal se rechaza', async ({ command, options }) => {
     const { snapshot, run } = setup();
@@ -149,15 +174,18 @@ describe('los ocho comandos que actúan', () => {
     expect(snapshot()).toEqual(before);
   });
 
-  it.each(ACTING.filter((c) => c.name !== '/play'))('$name desde el mismo canal sí actúa', async ({ command, options, spy }) => {
-    const { spies, run } = setup();
+  it.each(ACTING.filter((c) => c.name !== '/play'))(
+    '$name desde el mismo canal sí actúa',
+    async ({ command, options, spy }) => {
+      const { spies, run } = setup();
 
-    const replies = await run(command, BOT_CHANNEL, options);
+      const replies = await run(command, BOT_CHANNEL, options);
 
-    // Puede responder con un error propio del comando, pero nunca con el de acceso
-    expect(replies[0].content ?? '').not.toMatch(/canal de voz/);
-    expect(spies[spy as keyof typeof spies]).toHaveBeenCalled();
-  });
+      // Puede responder con un error propio del comando, pero nunca con el de acceso
+      expect(replies[0].content ?? '').not.toMatch(/canal de voz/);
+      expect(spies[spy as keyof typeof spies]).toHaveBeenCalled();
+    },
+  );
 });
 
 describe('lectura abierta a todos', () => {

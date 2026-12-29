@@ -6,8 +6,13 @@ import type { LoopMode, QueueTrack } from '@/types';
 
 function track(title: string): QueueTrack {
   return createTrack({
-    title, author: 'Artista', duration: 100, source: 'youtube_music',
-    url: `https://music.youtube.com/watch?v=${title}`, requestedBy: 'user-1', requestedAt: 0,
+    title,
+    author: 'Artista',
+    duration: 100,
+    source: 'youtube_music',
+    url: `https://music.youtube.com/watch?v=${title}`,
+    requestedBy: 'user-1',
+    requestedAt: 0,
   });
 }
 
@@ -56,7 +61,10 @@ describe('añadir', () => {
   });
 
   it('con límite 0 no hay tope', () => {
-    const queue = queueWith(Array.from({ length: 500 }, (_, i) => `${i}`), { maxSize: 0 });
+    const queue = queueWith(
+      Array.from({ length: 500 }, (_, i) => `${i}`),
+      { maxSize: 0 },
+    );
 
     expect(queue.length).toBe(499);
   });
@@ -111,12 +119,13 @@ describe('tabla de avance', () => {
     expect(current(queue)).toBe(expected);
   });
 
-  it.each<[LoopMode, string | null]>([['off', null], ['track', 'a'], ['queue', 'a']])(
-    'al terminar sola con bucle %s, la siguiente prevista de una sola canción es %s',
-    (loop, expected) => {
-      expect(queueWith(['a'], { loop }).peekNext()?.title ?? null).toBe(expected);
-    },
-  );
+  it.each<[LoopMode, string | null]>([
+    ['off', null],
+    ['track', 'a'],
+    ['queue', 'a'],
+  ])('al terminar sola con bucle %s, la siguiente prevista de una sola canción es %s', (loop, expected) => {
+    expect(queueWith(['a'], { loop }).peekNext()?.title ?? null).toBe(expected);
+  });
 });
 
 describe('saltar a una posición (1 = siguiente)', () => {

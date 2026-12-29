@@ -51,13 +51,14 @@ describe('createProgressBar', () => {
 });
 
 describe('formatQueueTracks', () => {
-  const extreme = (n: number) => Array.from({ length: n }, (_, i) => ({
-    title: `T${i}`.padEnd(400, 'ñ'),
-    author: `A${i}`.padEnd(400, '€'),
-    duration: 99_999 * 3_600,
-    url: 'https://music.youtube.com/watch?v=x',
-    raw: { isLive: false },
-  }));
+  const extreme = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      title: `T${i}`.padEnd(400, 'ñ'),
+      author: `A${i}`.padEnd(400, '€'),
+      duration: 99_999 * 3_600,
+      url: 'https://music.youtube.com/watch?v=x',
+      raw: { isLive: false },
+    }));
 
   it('nunca supera 1024 caracteres, ni con 10 canciones de horas, títulos y autores larguísimos y posiciones de tres cifras', () => {
     const text = formatQueueTracks(extreme(10), 991);
@@ -65,9 +66,18 @@ describe('formatQueueTracks', () => {
     expect(text.length).toBeLessThanOrEqual(1024);
     const lines = text.split('\n');
     expect(lines).toHaveLength(10);
-    expect(lines.map((line) => line.match(/^(\d+)\./)?.[1])).toEqual(
-      ['991', '992', '993', '994', '995', '996', '997', '998', '999', '1000'],
-    );
+    expect(lines.map((line) => line.match(/^(\d+)\./)?.[1])).toEqual([
+      '991',
+      '992',
+      '993',
+      '994',
+      '995',
+      '996',
+      '997',
+      '998',
+      '999',
+      '1000',
+    ]);
   });
 
   it('mantiene el límite con una sola canción y con cualquier número de canciones de una página', () => {
@@ -77,7 +87,10 @@ describe('formatQueueTracks', () => {
   });
 
   it('sin recortar lo que cabe: títulos de 50 y autores de 30', () => {
-    const text = formatQueueTracks([{ title: 'T'.repeat(80), author: 'A'.repeat(80), duration: 200, url: '', raw: {} }], 1);
+    const text = formatQueueTracks(
+      [{ title: 'T'.repeat(80), author: 'A'.repeat(80), duration: 200, url: '', raw: {} }],
+      1,
+    );
 
     expect(text).toBe(`1. [3:20] **${'T'.repeat(49)}…** - ${'A'.repeat(29)}…`);
   });

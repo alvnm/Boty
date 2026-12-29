@@ -21,7 +21,7 @@ function activeMethods(
 ): string[] {
   const all = ['debug', 'log', 'info', 'warn', 'error'] as const;
   for (const m of all) target[m]('prueba');
-  return all.filter(m => spies[m].mock.calls.length > 0);
+  return all.filter((m) => spies[m].mock.calls.length > 0);
 }
 
 describe('applyLogLevel', () => {

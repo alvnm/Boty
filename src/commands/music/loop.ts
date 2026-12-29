@@ -14,7 +14,7 @@ export interface LoopCommandDeps {
 export const loopData = new SlashCommandBuilder()
   .setName('loop')
   .setDescription('Cambia el modo de bucle de la cola')
-  .addStringOption(option =>
+  .addStringOption((option) =>
     option
       .setName('modo')
       .setDescription('Modo de bucle')
@@ -22,8 +22,8 @@ export const loopData = new SlashCommandBuilder()
       .addChoices(
         { name: '❌ Apagado', value: 'off' },
         { name: '🔂 Repetir pista actual', value: 'track' },
-        { name: '🔁 Repetir toda la cola', value: 'queue' }
-      )
+        { name: '🔁 Repetir toda la cola', value: 'queue' },
+      ),
   );
 
 async function execute(deps: LoopCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
@@ -40,7 +40,7 @@ async function execute(deps: LoopCommandDeps, interaction: ChatInputCommandInter
     };
 
     const embed = new EmbedBuilder()
-      .setColor(0x1DB954)
+      .setColor(0x1db954)
       .setTitle('🔁 Modo de bucle actual')
       .setDescription(modeLabels[queue.loopMode])
       .setTimestamp();
@@ -59,7 +59,7 @@ async function execute(deps: LoopCommandDeps, interaction: ChatInputCommandInter
   };
 
   const embed = new EmbedBuilder()
-    .setColor(0x1DB954)
+    .setColor(0x1db954)
     .setTitle('🔁 Modo de bucle cambiado')
     .setDescription(modeLabels[mode])
     .setTimestamp();

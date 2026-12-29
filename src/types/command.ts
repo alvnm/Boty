@@ -1,5 +1,10 @@
 // ===== TIPOS DE COMANDOS =====
-import { ChatInputCommandInteraction, AutocompleteInteraction, SlashCommandBuilder, SlashCommandOptionsOnlyBuilder } from 'discord.js';
+import {
+  ChatInputCommandInteraction,
+  AutocompleteInteraction,
+  SlashCommandBuilder,
+  SlashCommandOptionsOnlyBuilder,
+} from 'discord.js';
 
 /** Interfaz base para un módulo de comando */
 export interface CommandModule {

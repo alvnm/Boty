@@ -20,7 +20,7 @@ export class GuildState {
       maxQueueSize?: number;
       defaultVolume?: number;
       defaultLoopMode?: GuildSettings['loopMode'];
-    } = {}
+    } = {},
   ) {
     this.queue = new Queue({
       maxSize: options.maxQueueSize,

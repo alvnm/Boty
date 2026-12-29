@@ -30,12 +30,12 @@ async function execute(deps: ClearCommandDeps, interaction: ChatInputCommandInte
   const removedCount = deps.musicPlayer.clear(guildId);
 
   const embed = new EmbedBuilder()
-    .setColor(0xED4245)
+    .setColor(0xed4245)
     .setTitle('🗑️ Cola limpiada')
     .setDescription(`Se eliminaron **${removedCount}** canción(es) de la cola.`)
     .addFields(
       { name: '▶️ Reproduciendo', value: queue.current?.title ?? 'Nada', inline: true },
-      { name: '📋 Quedan en cola', value: `${queue.length}`, inline: true }
+      { name: '📋 Quedan en cola', value: `${queue.length}`, inline: true },
     )
     .setTimestamp();
 

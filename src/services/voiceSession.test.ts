@@ -36,7 +36,9 @@ function fakeConnection() {
     state: { status: 'signalling' } as { status: string; reason?: number; closeCode?: number },
     subscribe: vi.fn(),
     rejoin: vi.fn(() => true),
-    destroy: vi.fn(() => { connection.move('destroyed'); }),
+    destroy: vi.fn(() => {
+      connection.move('destroyed');
+    }),
     move(status: string, extra: { reason?: number; closeCode?: number } = {}) {
       const before = connection.state;
       connection.state = { status, ...extra };
@@ -47,10 +49,16 @@ function fakeConnection() {
   return connection;
 }
 
-const song = (title: string) => createTrack({
-  title, author: 'Artista', duration: 100, source: 'youtube_music',
-  url: `https://music.youtube.com/watch?v=${title}`, requestedBy: 'user-1', requestedAt: 0,
-});
+const song = (title: string) =>
+  createTrack({
+    title,
+    author: 'Artista',
+    duration: 100,
+    source: 'youtube_music',
+    url: `https://music.youtube.com/watch?v=${title}`,
+    requestedBy: 'user-1',
+    requestedAt: 0,
+  });
 
 function setup() {
   const messages: { content?: string }[] = [];
@@ -75,10 +83,13 @@ function setup() {
     musicService: { openAudio } as unknown as IMusicService,
     hasListeners: (channelId) => channelHasListeners(client, channelId),
     idleTimeoutMs: 5 * MINUTE,
-    getChannel: async () => ({
-      isTextBased: () => true,
-      send: async (message: { content?: string }) => { messages.push(message); },
-    }) as unknown as TextChannel,
+    getChannel: async () =>
+      ({
+        isTextBased: () => true,
+        send: async (message: { content?: string }) => {
+          messages.push(message);
+        },
+      }) as unknown as TextChannel,
   });
 
   const state = () => queueManager.getState(GUILD.id);
@@ -101,7 +112,9 @@ function setup() {
     await createStopCommand({ queueManager, musicPlayer }).execute({
       guildId: GUILD.id,
       member: { voice: { channel: { id: 'voz-A' } } },
-      reply: async (value: { embeds?: unknown[] }) => { reply = value; },
+      reply: async (value: { embeds?: unknown[] }) => {
+        reply = value;
+      },
     } as unknown as ChatInputCommandInteraction);
     return reply;
   };
@@ -118,7 +131,11 @@ function setup() {
       cache: {
         get: (channelId: string) => ({
           isVoiceBased: () => true,
-          members: { filter: (keep: (m: { user: { bot: boolean } }) => boolean) => ({ size: (listeners[channelId] ?? []).filter(keep).length }) },
+          members: {
+            filter: (keep: (m: { user: { bot: boolean } }) => boolean) => ({
+              size: (listeners[channelId] ?? []).filter(keep).length,
+            }),
+          },
         }),
       },
     },
@@ -127,7 +144,22 @@ function setup() {
   const voiceUpdate = (id: string, from: string | null, to: string | null) =>
     voiceStateUpdateEvent.execute(client, { id, channelId: from }, { id, channelId: to, guild: GUILD });
 
-  return { openAudio, listeners, voiceUpdate, queueManager, voiceManager, musicPlayer, messages, network, state, titles, connection, connections, start, stop };
+  return {
+    openAudio,
+    listeners,
+    voiceUpdate,
+    queueManager,
+    voiceManager,
+    musicPlayer,
+    messages,
+    network,
+    state,
+    titles,
+    connection,
+    connections,
+    start,
+    stop,
+  };
 }
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -457,10 +489,17 @@ describe('cambios de voz', () => {
   it('sin conexión, que alguien salga del canal no borra la cola guardada', async () => {
     const { musicPlayer, voiceUpdate, state, titles } = setup();
     state().updateVoiceState({ channelId: 'voz-A' }); // resto de una conexión fallida
-    await musicPlayer.add(GUILD, async () => [createTrack({
-      title: 'a', author: 'Artista', duration: 100, source: 'youtube_music',
-      url: 'https://music.youtube.com/watch?v=a', requestedBy: 'user-1', requestedAt: 0,
-    })]);
+    await musicPlayer.add(GUILD, async () => [
+      createTrack({
+        title: 'a',
+        author: 'Artista',
+        duration: 100,
+        source: 'youtube_music',
+        url: 'https://music.youtube.com/watch?v=a',
+        requestedBy: 'user-1',
+        requestedAt: 0,
+      }),
+    ]);
 
     await voiceUpdate('user-1', 'voz-A', null);
 

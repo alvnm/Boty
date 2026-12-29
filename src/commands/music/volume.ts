@@ -13,13 +13,13 @@ export interface VolumeCommandDeps {
 export const volumeData = new SlashCommandBuilder()
   .setName('volume')
   .setDescription('Cambia o muestra el volumen de reproducción (0-100)')
-  .addIntegerOption(option =>
+  .addIntegerOption((option) =>
     option
       .setName('nivel')
       .setDescription('Nivel de volumen (0-100)')
       .setRequired(false)
       .setMinValue(0)
-      .setMaxValue(100)
+      .setMaxValue(100),
   );
 
 async function execute(deps: VolumeCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
@@ -30,7 +30,7 @@ async function execute(deps: VolumeCommandDeps, interaction: ChatInputCommandInt
 
   if (level === null) {
     const embed = new EmbedBuilder()
-      .setColor(0x1DB954)
+      .setColor(0x1db954)
       .setTitle('🔊 Volumen actual')
       .setDescription(`**${Math.round(queue.volume * 100)}%**`)
       .setTimestamp();
@@ -45,7 +45,7 @@ async function execute(deps: VolumeCommandDeps, interaction: ChatInputCommandInt
   deps.musicPlayer.setVolume(guildId, level / 100);
 
   const embed = new EmbedBuilder()
-    .setColor(0x1DB954)
+    .setColor(0x1db954)
     .setTitle('🔊 Volumen cambiado')
     .setDescription(`**${level}%**`)
     .setTimestamp();

@@ -10,9 +10,7 @@ export interface ResumeCommandDeps {
   musicPlayer: MusicPlayer;
 }
 
-export const resumeData = new SlashCommandBuilder()
-  .setName('resume')
-  .setDescription('Reanuda la reproducción pausada');
+export const resumeData = new SlashCommandBuilder().setName('resume').setDescription('Reanuda la reproducción pausada');
 
 async function execute(deps: ResumeCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
@@ -40,7 +38,7 @@ async function execute(deps: ResumeCommandDeps, interaction: ChatInputCommandInt
 
   if (success) {
     const embed = new EmbedBuilder()
-      .setColor(0x1DB954)
+      .setColor(0x1db954)
       .setTitle('▶️ Reproducción reanudada')
       .setDescription(`**${state.queue.current?.title ?? 'Desconocido'}**`)
       .setTimestamp();

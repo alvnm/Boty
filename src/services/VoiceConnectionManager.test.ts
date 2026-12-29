@@ -52,7 +52,12 @@ describe('estado de voz mientras conecta', () => {
   it('mientras espera la conexión, el canal de destino cuenta como el del bot', async () => {
     const { manager, state } = setup();
     let ready!: () => void;
-    vi.mocked(entersState).mockImplementation(() => new Promise<never>((resolve) => { ready = () => resolve(undefined as never); }));
+    vi.mocked(entersState).mockImplementation(
+      () =>
+        new Promise<never>((resolve) => {
+          ready = () => resolve(undefined as never);
+        }),
+    );
 
     const connecting = manager.connect(GUILD, 'voz-A');
     await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalled());
@@ -60,7 +65,12 @@ describe('estado de voz mientras conecta', () => {
     expect(state.connecting).toBe(true);
     expect(state.voiceState.connected).toBe(false);
     expect(state.voiceState.channelId).toBe('voz-A');
-    expect(botChannelOf({ connected: state.voiceState.connected, connecting: state.connecting, channelId: state.voiceState.channelId }, false)).toBe('voz-A');
+    expect(
+      botChannelOf(
+        { connected: state.voiceState.connected, connecting: state.connecting, channelId: state.voiceState.channelId },
+        false,
+      ),
+    ).toBe('voz-A');
 
     ready();
     await connecting;
@@ -78,14 +88,22 @@ describe('estado de voz mientras conecta', () => {
     expect(state.voiceState.connected).toBe(false);
     // El canal queda como resto de la conexión fallida, pero el bot no está en ningún canal
     expect(state.voiceState.channelId).toBe('voz-A');
-    expect(botChannelOf({ connected: state.voiceState.connected, connecting: state.connecting, channelId: state.voiceState.channelId }, false)).toBeUndefined();
+    expect(
+      botChannelOf(
+        { connected: state.voiceState.connected, connecting: state.connecting, channelId: state.voiceState.channelId },
+        false,
+      ),
+    ).toBeUndefined();
   });
 
   it('/stop durante la conexión la corta y no deja al bot conectado', async () => {
     const { manager, state, connection } = setup();
-    vi.mocked(entersState).mockImplementation(() => new Promise<never>((_resolve, reject) => {
-      connection.once('cerrada', () => reject(new Error('cerrada')));
-    }));
+    vi.mocked(entersState).mockImplementation(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          connection.once('cerrada', () => reject(new Error('cerrada')));
+        }),
+    );
 
     const connecting = manager.connect(GUILD, 'voz-A');
     await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalled());

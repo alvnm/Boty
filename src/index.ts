@@ -1,10 +1,6 @@
 // ===== PUNTO DE ENTRADA PRINCIPAL =====
 import 'dotenv/config';
-import {
-  Client,
-  GatewayIntentBits,
-  TextChannel,
-} from 'discord.js';
+import { Client, GatewayIntentBits, TextChannel } from 'discord.js';
 import { loadConfig, getConfig } from '@/config/index.js';
 import { QueueManager } from '@/services/QueueManager.js';
 import { VoiceConnectionManager } from '@/services/VoiceConnectionManager.js';
@@ -26,10 +22,7 @@ applyLogLevel(console, config.LOG_LEVEL);
 // Solo intents no privilegiados: los comandos llegan como interacciones y el bot
 // solo escucha cambios de voz. No se lee el contenido de los mensajes.
 const client = new Client({
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildVoiceStates,
-  ],
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
 });
 
 // ===== SERVICIOS =====

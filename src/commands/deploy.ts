@@ -8,20 +8,16 @@ import { utilityCommands } from './utility/index.js';
 export async function deployCommands(): Promise<void> {
   const config = getConfig();
 
-  const commands = [
-    ...musicCommandData,
-    ...utilityCommands.map(c => c.data),
-  ];
+  const commands = [...musicCommandData, ...utilityCommands.map((c) => c.data)];
 
   const rest = new REST({ version: '10' }).setToken(config.DISCORD_TOKEN);
 
   try {
     console.log(`[Deploy] Registrando ${commands.length} slash commands...`);
 
-    const data = await rest.put(
-      Routes.applicationCommands(config.DISCORD_CLIENT_ID),
-      { body: commands }
-    ) as unknown[];
+    const data = (await rest.put(Routes.applicationCommands(config.DISCORD_CLIENT_ID), {
+      body: commands,
+    })) as unknown[];
 
     console.log(`[Deploy] ✅ ${data.length} comandos registrados globalmente`);
   } catch (error) {

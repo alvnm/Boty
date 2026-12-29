@@ -60,7 +60,11 @@ const CATEGORIES: Partial<Record<YtdlErrorCode, MusicErrorCategory>> = {
 export class MusicError extends Error {
   override readonly name = 'MusicError';
 
-  constructor(readonly category: MusicErrorCategory, options?: ErrorOptions, message = USER_MESSAGES[category]) {
+  constructor(
+    readonly category: MusicErrorCategory,
+    options?: ErrorOptions,
+    message = USER_MESSAGES[category],
+  ) {
     super(message, options);
   }
 }
@@ -78,8 +82,7 @@ const SUGGEST_CACHE_TTL_MS = 60_000;
 /** Máximo de búsquedas guardadas; al llenarse se expulsa la más antigua */
 const SUGGEST_CACHE_MAX_ENTRIES = 50;
 
-const UNSUPPORTED_URL =
-  'URL no admitida: solo videos, playlists y álbumes de YouTube y YouTube Music.';
+const UNSUPPORTED_URL = 'URL no admitida: solo videos, playlists y álbumes de YouTube y YouTube Music.';
 const UNAVAILABLE_PLAYLIST = 'No se pudo abrir la playlist (privada, borrada o inexistente).';
 const UNAVAILABLE_ALBUM = 'No se pudo abrir el álbum (no disponible o inexistente).';
 
@@ -382,8 +385,12 @@ function withSearchCookie(cookie: string, baseFetch: typeof fetch): typeof fetch
   };
 }
 
-function isWebmOpus(format: Pick<VideoFormat, 'hasAudio' | 'hasVideo' | 'isLive' | 'container' | 'audioCodec'>): boolean {
-  return format.hasAudio && !format.hasVideo && !format.isLive && format.container === 'webm' && format.audioCodec === 'opus';
+function isWebmOpus(
+  format: Pick<VideoFormat, 'hasAudio' | 'hasVideo' | 'isLive' | 'container' | 'audioCodec'>,
+): boolean {
+  return (
+    format.hasAudio && !format.hasVideo && !format.isLive && format.container === 'webm' && format.audioCodec === 'opus'
+  );
 }
 
 function errorMessage(error: unknown): string {

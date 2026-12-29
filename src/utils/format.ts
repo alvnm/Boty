@@ -40,7 +40,7 @@ export function createProgressBar(
   total: number,
   length = 20,
   filledChar = '━',
-  emptyChar = '─'
+  emptyChar = '─',
 ): string {
   if (total <= 0) return emptyChar.repeat(length);
 
@@ -61,7 +61,7 @@ export const EMBED_FIELD_LIMIT = 1024;
  */
 export function formatQueueTracks(
   tracks: readonly { title: string; author: string; duration: number; url: string; raw?: Record<string, unknown> }[],
-  firstPosition: number
+  firstPosition: number,
 ): string {
   if (tracks.length === 0) return '';
 

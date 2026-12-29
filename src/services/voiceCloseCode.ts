@@ -7,10 +7,7 @@ import type { EventEmitter } from 'node:events';
  * El estado `Disconnected` solo conserva el código 4014: con el resto, `@discordjs/voice`
  * reintenta solo, así que hay que escuchar la capa de red.
  */
-export function watchCloseCodes(
-  connection: VoiceConnection,
-  log: (message: string) => void,
-): () => number | undefined {
+export function watchCloseCodes(connection: VoiceConnection, log: (message: string) => void): () => number | undefined {
   let lastCode: number | undefined;
   const watched = new WeakSet<object>();
 

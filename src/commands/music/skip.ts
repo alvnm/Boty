@@ -14,12 +14,12 @@ export interface SkipCommandDeps {
 export const skipData = new SlashCommandBuilder()
   .setName('skip')
   .setDescription('Salta la canción actual')
-  .addIntegerOption(option =>
+  .addIntegerOption((option) =>
     option
       .setName('position')
       .setDescription('Saltar a una posición específica en la cola (1 = siguiente)')
       .setRequired(false)
-      .setMinValue(1)
+      .setMinValue(1),
   );
 
 async function execute(deps: SkipCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
@@ -51,7 +51,7 @@ async function execute(deps: SkipCommandDeps, interaction: ChatInputCommandInter
   const jumped = position === null ? null : result.current;
   const shown = jumped ?? skipped;
   const embed = new EmbedBuilder()
-    .setColor(0x1DB954)
+    .setColor(0x1db954)
     .setTitle(jumped ? '⏭️ Saltado a posición' : '⏭️ Canción saltada')
     .setDescription(`**[${shown.title}](${shown.url})**\n${shown.author}`)
     .setTimestamp();
@@ -60,7 +60,7 @@ async function execute(deps: SkipCommandDeps, interaction: ChatInputCommandInter
     embed
       .addFields(
         { name: '⏱️ Duración', value: formatTrackDuration(jumped), inline: true },
-        { name: '📋 Posición', value: `${position}`, inline: true }
+        { name: '📋 Posición', value: `${position}`, inline: true },
       )
       .setThumbnail(jumped.thumbnail ?? null);
   }

@@ -10,9 +10,7 @@ export interface PauseCommandDeps {
   musicPlayer: MusicPlayer;
 }
 
-export const pauseData = new SlashCommandBuilder()
-  .setName('pause')
-  .setDescription('Pausa la reproducción actual');
+export const pauseData = new SlashCommandBuilder().setName('pause').setDescription('Pausa la reproducción actual');
 
 async function execute(deps: PauseCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
   const guildId = interaction.guildId!;
@@ -41,7 +39,7 @@ async function execute(deps: PauseCommandDeps, interaction: ChatInputCommandInte
 
   if (success) {
     const embed = new EmbedBuilder()
-      .setColor(0xFFA500)
+      .setColor(0xffa500)
       .setTitle('⏸️ Reproducción pausada')
       .setDescription(`**${state.queue.current?.title ?? 'Desconocido'}**`)
       .setTimestamp();

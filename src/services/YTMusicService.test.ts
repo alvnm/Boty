@@ -40,14 +40,16 @@ describe('búsqueda', () => {
 
     const tracks = await serviceWith(client).search('cancion', 'user-1', 1);
 
-    expect(tracks).toMatchObject([{
-      title: 'Estudio',
-      author: 'Artista',
-      duration: 200,
-      url: 'https://music.youtube.com/watch?v=aaaaaaaaaaa',
-      source: 'youtube_music',
-      requestedBy: 'user-1',
-    }]);
+    expect(tracks).toMatchObject([
+      {
+        title: 'Estudio',
+        author: 'Artista',
+        duration: 200,
+        url: 'https://music.youtube.com/watch?v=aaaaaaaaaaa',
+        source: 'youtube_music',
+        requestedBy: 'user-1',
+      },
+    ]);
     expect(search).toHaveBeenCalledTimes(1);
   });
 });
@@ -61,7 +63,9 @@ describe('respaldo en YouTube', () => {
 
     const tracks = await serviceWith(client).search('cancion', 'user-1', 1);
 
-    expect(tracks).toMatchObject([{ title: 'Video', source: 'youtube', url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb' }]);
+    expect(tracks).toMatchObject([
+      { title: 'Video', source: 'youtube', url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb' },
+    ]);
   });
 
   it('devuelve una lista vacía si tampoco hay videos', async () => {
@@ -81,8 +85,16 @@ describe('respaldo en YouTube', () => {
 
 function format(itag: number, container: string, audioCodec: string, extra: Partial<VideoFormat> = {}): VideoFormat {
   return {
-    itag, container, audioCodec, codecs: audioCodec, hasAudio: true, hasVideo: false, isLive: false,
-    audioBitrate: itag === 140 ? 160 : 128, url: `https://media/${itag}`, ...extra,
+    itag,
+    container,
+    audioCodec,
+    codecs: audioCodec,
+    hasAudio: true,
+    hasVideo: false,
+    isLive: false,
+    audioBitrate: itag === 140 ? 160 : 128,
+    url: `https://media/${itag}`,
+    ...extra,
   } as VideoFormat;
 }
 
@@ -102,8 +114,13 @@ function audioClient(formats: VideoFormat[], failure?: Error) {
 }
 
 const track = createTrack({
-  title: 'Pista', author: 'Artista', duration: 200, source: 'youtube',
-  url: 'https://www.youtube.com/watch?v=ccccccccccc', requestedBy: 'user-1', requestedAt: 0,
+  title: 'Pista',
+  author: 'Artista',
+  duration: 200,
+  source: 'youtube',
+  url: 'https://www.youtube.com/watch?v=ccccccccccc',
+  requestedBy: 'user-1',
+  requestedAt: 0,
 });
 
 describe('abrir el audio', () => {
@@ -135,11 +152,20 @@ describe('abrir el audio', () => {
 
 describe('categorías de error', () => {
   const cases: [string, MusicErrorCategory][] = [
-    ['PRIVATE', 'definitivo'], ['NOT_FOUND', 'definitivo'], ['REGION_BLOCKED', 'definitivo'],
-    ['MEMBERS_ONLY', 'definitivo'], ['PREMIUM_ONLY', 'definitivo'], ['NOT_STARTED', 'definitivo'],
-    ['NO_FORMAT', 'definitivo'], ['INVALID_URL', 'definitivo'], ['AGE_RESTRICTED', 'edad'],
-    ['BOT_CHECK', 'bloqueo'], ['RATE_LIMITED', 'bloqueo'], ['AUTH_FAILED', 'cookies'],
-    ['REQUEST_FAILED', 'temporal'], ['PLAYER_SOLVE_FAILED', 'temporal'],
+    ['PRIVATE', 'definitivo'],
+    ['NOT_FOUND', 'definitivo'],
+    ['REGION_BLOCKED', 'definitivo'],
+    ['MEMBERS_ONLY', 'definitivo'],
+    ['PREMIUM_ONLY', 'definitivo'],
+    ['NOT_STARTED', 'definitivo'],
+    ['NO_FORMAT', 'definitivo'],
+    ['INVALID_URL', 'definitivo'],
+    ['AGE_RESTRICTED', 'edad'],
+    ['BOT_CHECK', 'bloqueo'],
+    ['RATE_LIMITED', 'bloqueo'],
+    ['AUTH_FAILED', 'cookies'],
+    ['REQUEST_FAILED', 'temporal'],
+    ['PLAYER_SOLVE_FAILED', 'temporal'],
   ];
 
   it.each(cases)('%s es %s al abrir el audio', async (code, category) => {
@@ -471,9 +497,12 @@ describe('sugerencias', () => {
   /** Cliente cuyas búsquedas quedan pendientes hasta que el test las resuelve o rechaza */
   function pendingClient() {
     const calls: { query: string; type: string; resolve(v: unknown[]): void; reject(e: unknown): void }[] = [];
-    const search = vi.fn((query: string, options: { type: string }) => new Promise<unknown[]>((resolve, reject) => {
-      calls.push({ query, type: options.type, resolve, reject });
-    }));
+    const search = vi.fn(
+      (query: string, options: { type: string }) =>
+        new Promise<unknown[]>((resolve, reject) => {
+          calls.push({ query, type: options.type, resolve, reject });
+        }),
+    );
     return { client: { search } as unknown as YoutubeClient, search, calls };
   }
 
@@ -485,7 +514,9 @@ describe('sugerencias', () => {
 
     const tracks = await serviceWith(client).suggest('cancion', 'user-1', 1);
 
-    expect(tracks).toMatchObject([{ title: 'Estudio', requestedBy: 'user-1', url: 'https://music.youtube.com/watch?v=aaaaaaaaaaa' }]);
+    expect(tracks).toMatchObject([
+      { title: 'Estudio', requestedBy: 'user-1', url: 'https://music.youtube.com/watch?v=aaaaaaaaaaa' },
+    ]);
   });
 
   it('responde vacío si la búsqueda tarda más de 2 segundos, y luego la deja en caché', async () => {
@@ -498,7 +529,9 @@ describe('sugerencias', () => {
 
     calls[0].resolve([video('aaaaaaaaaaa', 'Tardía')]);
     await flush();
-    await expect(service.suggest('cancion', 'user-2', 1)).resolves.toMatchObject([{ title: 'Tardía', requestedBy: 'user-2' }]);
+    await expect(service.suggest('cancion', 'user-2', 1)).resolves.toMatchObject([
+      { title: 'Tardía', requestedBy: 'user-2' },
+    ]);
     expect(search).toHaveBeenCalledTimes(1);
   });
 
@@ -511,7 +544,8 @@ describe('sugerencias', () => {
   });
 
   it('responde vacío si la búsqueda falla, y un fallo no se guarda en caché', async () => {
-    const search = vi.fn()
+    const search = vi
+      .fn()
       .mockRejectedValueOnce(new Error('fetch failed'))
       .mockRejectedValueOnce(new Error('fetch failed'))
       .mockResolvedValue([video('aaaaaaaaaaa', 'Recuperada')]);

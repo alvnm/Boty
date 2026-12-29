@@ -7,7 +7,7 @@ import type { CommandModule } from '@/types/command.js';
 
 export function createInteractionCreateEvent(deps: MusicCommandDeps): EventModule {
   const allCommands = [...createMusicCommands(deps), ...utilityCommands];
-  const commandMap = new Map(allCommands.map(c => [c.data.name, c]));
+  const commandMap = new Map(allCommands.map((c) => [c.data.name, c]));
 
   return {
     name: 'interactionCreate',
@@ -26,7 +26,10 @@ export function createInteractionCreateEvent(deps: MusicCommandDeps): EventModul
   };
 }
 
-async function handleAutocomplete(commandMap: Map<string, CommandModule>, interaction: AutocompleteInteraction): Promise<void> {
+async function handleAutocomplete(
+  commandMap: Map<string, CommandModule>,
+  interaction: AutocompleteInteraction,
+): Promise<void> {
   const command = commandMap.get(interaction.commandName);
   if (!command?.autocomplete) return;
 
@@ -37,7 +40,10 @@ async function handleAutocomplete(commandMap: Map<string, CommandModule>, intera
   }
 }
 
-async function handleCommand(commandMap: Map<string, CommandModule>, interaction: ChatInputCommandInteraction): Promise<void> {
+async function handleCommand(
+  commandMap: Map<string, CommandModule>,
+  interaction: ChatInputCommandInteraction,
+): Promise<void> {
   const command = commandMap.get(interaction.commandName);
   if (!command) {
     console.warn(`[Command] Comando no encontrado: ${interaction.commandName}`);

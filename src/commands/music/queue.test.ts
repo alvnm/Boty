@@ -10,8 +10,14 @@ import { createTrack } from '@/structures/Track.js';
 
 function song(n: number, extra: { duration?: number; raw?: Record<string, unknown> } = {}) {
   return createTrack({
-    title: `Canción ${n}`, author: 'Artista', duration: 100, source: 'youtube_music',
-    url: `https://music.youtube.com/watch?v=${n}`, requestedBy: 'user-1', requestedAt: 0, ...extra,
+    title: `Canción ${n}`,
+    author: 'Artista',
+    duration: 100,
+    source: 'youtube_music',
+    url: `https://music.youtube.com/watch?v=${n}`,
+    requestedBy: 'user-1',
+    requestedAt: 0,
+    ...extra,
   });
 }
 
@@ -22,7 +28,9 @@ function setup(count: number) {
     // Sin conexión posible: aquí solo importa lo que queda en la cola
     voiceManager: {
       getPlayer: () => undefined,
-      connect: async () => { throw new Error('sin voz'); },
+      connect: async () => {
+        throw new Error('sin voz');
+      },
       disconnect: async () => {},
     } as unknown as VoiceConnectionManager,
     musicService: { openAudio: () => new Promise(() => {}) } as unknown as IMusicService,
@@ -44,7 +52,9 @@ function setup(count: number) {
       guildId: 'guild-1',
       member: { voice: { channel: { id: 'voz-1' } } },
       options: { getInteger: () => option },
-      reply: async (value: typeof reply) => { reply = value; },
+      reply: async (value: typeof reply) => {
+        reply = value;
+      },
     } as unknown as ChatInputCommandInteraction);
     const embed = reply.embeds?.[0].toJSON();
     const field = (name: string): string | undefined =>
@@ -162,8 +172,13 @@ describe('/stop', () => {
   it('actúa aunque la canción todavía se esté buscando', async () => {
     const { run, musicPlayer, queue } = setup(0);
     let found!: () => void;
-    const adding = musicPlayer.add({ id: 'guild-1' } as unknown as Guild, () =>
-      new Promise((resolve) => { found = () => resolve([song(1)]); }));
+    const adding = musicPlayer.add(
+      { id: 'guild-1' } as unknown as Guild,
+      () =>
+        new Promise((resolve) => {
+          found = () => resolve([song(1)]);
+        }),
+    );
 
     const { embed } = await run('stop');
     found();
@@ -179,10 +194,18 @@ describe('/queue con textos que no caben', () => {
     const { run, queue } = setup(0);
     const huge = { duration: 99_999 * 3_600 };
     const longText = (c: string) => ({ title: c.repeat(400), author: c.repeat(400) });
-    queue.add(Array.from({ length: 101 }, (_, i) => createTrack({
-      ...longText('ñ'), duration: huge.duration, source: 'youtube_music',
-      url: `https://music.youtube.com/watch?v=${i}`, requestedBy: 'user-1', requestedAt: 0,
-    })));
+    queue.add(
+      Array.from({ length: 101 }, (_, i) =>
+        createTrack({
+          ...longText('ñ'),
+          duration: huge.duration,
+          source: 'youtube_music',
+          url: `https://music.youtube.com/watch?v=${i}`,
+          requestedBy: 'user-1',
+          requestedAt: 0,
+        }),
+      ),
+    );
 
     const { field } = await run('queue', 10);
 

@@ -13,11 +13,11 @@ export interface NowPlayingCommandDeps {
 export const nowPlayingData = new SlashCommandBuilder()
   .setName('nowplaying')
   .setDescription('Muestra información de la canción actual')
-  .addBooleanOption(option =>
+  .addBooleanOption((option) =>
     option
       .setName('detallado')
       .setDescription('Mostrar información extendida (metadatos completos)')
-      .setRequired(false)
+      .setRequired(false),
   );
 
 async function execute(deps: NowPlayingCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
@@ -40,7 +40,7 @@ async function execute(deps: NowPlayingCommandDeps, interaction: ChatInputComman
   const progressBar = createProgressBar(progress, duration);
 
   const embed = new EmbedBuilder()
-    .setColor(0x1DB954)
+    .setColor(0x1db954)
     .setTitle('🎶 Reproduciendo ahora')
     .setURL(track.url)
     .setDescription(`**[${track.title}](${track.url})**\n${track.author}`)
@@ -58,8 +58,12 @@ async function execute(deps: NowPlayingCommandDeps, interaction: ChatInputComman
 
   embed.addFields(
     { name: '🔊 Volumen', value: `${Math.round(queue.volume * 100)}%`, inline: true },
-    { name: '🔁 Bucle', value: queue.loopMode === 'off' ? '❌ Apagado' : queue.loopMode === 'track' ? '🔂 Pista' : '🔁 Cola', inline: true },
-    { name: '📋 En cola', value: `${queue.length} canciones`, inline: true }
+    {
+      name: '🔁 Bucle',
+      value: queue.loopMode === 'off' ? '❌ Apagado' : queue.loopMode === 'track' ? '🔂 Pista' : '🔁 Cola',
+      inline: true,
+    },
+    { name: '📋 En cola', value: `${queue.length} canciones`, inline: true },
   );
 
   if (detailed && track.raw) {

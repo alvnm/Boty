@@ -6,8 +6,14 @@ import { createTrack } from '@/structures/Track.js';
 
 function setup(raw: Record<string, unknown>) {
   const track = createTrack({
-    title: 'Canción', author: 'Artista', duration: 200, source: 'youtube_music',
-    url: 'https://music.youtube.com/watch?v=aaaaaaaaaa0', requestedBy: 'user-1', requestedAt: 0, raw,
+    title: 'Canción',
+    author: 'Artista',
+    duration: 200,
+    source: 'youtube_music',
+    url: 'https://music.youtube.com/watch?v=aaaaaaaaaa0',
+    requestedBy: 'user-1',
+    requestedAt: 0,
+    raw,
   });
   const command = createNowPlayingCommand({
     queueManager: { getState: () => ({ queue: { volume: 0.5, loopMode: 'off', length: 0 } }) } as never,
@@ -20,7 +26,9 @@ function setup(raw: Record<string, unknown>) {
       guildId: 'guild-1',
       options: { getBoolean: () => true },
       guild: undefined,
-      reply: async (value: typeof reply) => { reply = value; },
+      reply: async (value: typeof reply) => {
+        reply = value;
+      },
     } as unknown as ChatInputCommandInteraction);
     return reply.embeds![0].toJSON().fields!.map((f) => f.name);
   };

@@ -17,8 +17,13 @@ const GUILD = { id: 'guild-1' } as Guild;
 function track(title: string, extra: Partial<QueueTrack> = {}): QueueTrack {
   return {
     ...createTrack({
-      title, author: 'Artista', duration: 100, source: 'youtube_music',
-      url: `https://music.youtube.com/watch?v=${title}`, requestedBy: 'user-1', requestedAt: 0,
+      title,
+      author: 'Artista',
+      duration: 100,
+      source: 'youtube_music',
+      url: `https://music.youtube.com/watch?v=${title}`,
+      requestedBy: 'user-1',
+      requestedAt: 0,
     }),
     ...extra,
   };
@@ -27,7 +32,10 @@ function track(title: string, extra: Partial<QueueTrack> = {}): QueueTrack {
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
   return { promise, resolve, reject };
 }
 
@@ -121,10 +129,13 @@ function setup({ loop = 'off' as LoopMode } = {}) {
     voiceManager: voiceManager as unknown as VoiceConnectionManager,
     musicService,
     hasListeners: () => true,
-    getChannel: async () => ({
-      isTextBased: () => true,
-      send: async (message: SentMessage) => { messages.push(message); },
-    }) as unknown as TextChannel,
+    getChannel: async () =>
+      ({
+        isTextBased: () => true,
+        send: async (message: SentMessage) => {
+          messages.push(message);
+        },
+      }) as unknown as TextChannel,
   });
 
   const queue = queueManager.getQueue(GUILD.id);
@@ -145,8 +156,21 @@ function setup({ loop = 'off' as LoopMode } = {}) {
   };
 
   return {
-    musicPlayer, queue, player, voiceManager, connection, openAudio, opened, manual, messages,
-    add, start, stream, openedTitles, listen, queueManager,
+    musicPlayer,
+    queue,
+    player,
+    voiceManager,
+    connection,
+    openAudio,
+    opened,
+    manual,
+    messages,
+    add,
+    start,
+    stream,
+    openedTitles,
+    listen,
+    queueManager,
   };
 }
 
@@ -373,7 +397,9 @@ describe('dos peticiones a la vez', () => {
 
   it('el fallo de una búsqueda no bloquea la siguiente', async () => {
     const { musicPlayer, add, queue } = setup();
-    const failing = musicPlayer.add(GUILD, async () => { throw new MusicError('temporal'); });
+    const failing = musicPlayer.add(GUILD, async () => {
+      throw new MusicError('temporal');
+    });
     const next = add(['b']);
 
     await expect(failing).rejects.toThrow(MusicError);
@@ -807,7 +833,9 @@ describe('después de la parada por fallos', () => {
       guildId: GUILD.id,
       // Quien pide el /resume está en el canal donde estaba el bot
       member: { voice: { channel: { id: 'voz-1' } } },
-      reply: async (value: typeof reply) => { reply = value; },
+      reply: async (value: typeof reply) => {
+        reply = value;
+      },
     } as unknown as ChatInputCommandInteraction);
     return reply;
   }

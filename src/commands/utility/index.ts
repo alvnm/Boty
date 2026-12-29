@@ -3,6 +3,4 @@ import { pingCommand } from './ping.js';
 
 export { pingCommand };
 
-export const utilityCommands = [
-  pingCommand,
-];
+export const utilityCommands = [pingCommand];

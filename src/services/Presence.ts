@@ -78,10 +78,13 @@ export class Presence {
       clearTimeout(this.timers.get(name));
       this.timers.delete(name);
     } else if (!this.timers.has(name)) {
-      this.timers.set(name, setTimeout(() => {
-        this.close();
-        this.options.leave(reason);
-      }, ms));
+      this.timers.set(
+        name,
+        setTimeout(() => {
+          this.close();
+          this.options.leave(reason);
+        }, ms),
+      );
     }
   }
 

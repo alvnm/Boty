@@ -11,12 +11,12 @@ export interface QueueCommandDeps {
 export const queueData = new SlashCommandBuilder()
   .setName('queue')
   .setDescription('Muestra la cola de reproducción')
-  .addIntegerOption(option =>
+  .addIntegerOption((option) =>
     option
       .setName('pagina')
       .setDescription('Número de página (10 canciones por página)')
       .setRequired(false)
-      .setMinValue(1)
+      .setMinValue(1),
   );
 
 async function execute(deps: QueueCommandDeps, interaction: ChatInputCommandInteraction): Promise<void> {
@@ -41,10 +41,7 @@ async function execute(deps: QueueCommandDeps, interaction: ChatInputCommandInte
   const start = (currentPage - 1) * tracksPerPage;
   const pageTracks = queue.upcoming.slice(start, start + tracksPerPage);
 
-  const embed = new EmbedBuilder()
-    .setColor(0x1DB954)
-    .setTitle('📋 Cola de reproducción')
-    .setTimestamp();
+  const embed = new EmbedBuilder().setColor(0x1db954).setTitle('📋 Cola de reproducción').setTimestamp();
 
   embed.addFields({
     name: '▶️ Reproduciendo ahora',
@@ -66,7 +63,11 @@ async function execute(deps: QueueCommandDeps, interaction: ChatInputCommandInte
   embed.addFields(
     { name: '📊 Pendientes', value: `${queue.length} canciones • ${formatDurationSec(totalDuration)}`, inline: true },
     { name: '🔊 Volumen', value: `${Math.round(queue.volume * 100)}%`, inline: true },
-    { name: '🔁 Bucle', value: queue.loopMode === 'off' ? '❌ Apagado' : queue.loopMode === 'track' ? '🔂 Pista' : '🔁 Cola', inline: true }
+    {
+      name: '🔁 Bucle',
+      value: queue.loopMode === 'off' ? '❌ Apagado' : queue.loopMode === 'track' ? '🔂 Pista' : '🔁 Cola',
+      inline: true,
+    },
   );
 
   if (current.thumbnail) {
