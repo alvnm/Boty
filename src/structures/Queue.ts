@@ -11,16 +11,13 @@ export interface QueueOptions {
 /** Por qué deja de sonar la actual: termina sola, salto manual o fallo */
 export type AdvanceReason = 'finished' | 'skip' | 'error';
 
-const HISTORY_SIZE = 50;
-
 /**
- * Canción actual, pendientes e historial.
+ * Canción actual y pendientes.
  * Invariante: si no hay actual, no hay pendientes.
  */
 export class Queue {
   private _current: QueueTrack | null = null;
   private _upcoming: QueueTrack[] = [];
-  private _history: QueueTrack[] = [];
   private settings: GuildSettings;
   private readonly maxSize: number;
 
@@ -40,11 +37,6 @@ export class Queue {
 
   get upcoming(): readonly QueueTrack[] {
     return this._upcoming;
-  }
-
-  /** Ya sonadas, de la más antigua a la más reciente */
-  get history(): readonly QueueTrack[] {
-    return this._history;
   }
 
   /** Número de canciones pendientes */
@@ -98,7 +90,7 @@ export class Queue {
     if (!finished) return null;
     if (reason === 'finished' && this.loopMode === 'track') return finished;
 
-    this.retire([finished], reason !== 'error');
+    this.requeue([finished], reason !== 'error');
     this._current = this._upcoming.shift() ?? null;
     return this._current;
   }
@@ -113,7 +105,7 @@ export class Queue {
 
     const skipped = [this._current, ...this._upcoming.splice(0, position).slice(0, -1)];
     this._current = target;
-    this.retire(skipped, true);
+    this.requeue(skipped, true);
     return target;
   }
 
@@ -125,7 +117,6 @@ export class Queue {
   reset(): void {
     this._current = null;
     this._upcoming = [];
-    this._history = [];
   }
 
   private insert(tracks: QueueTrack | QueueTrack[], index: number): number {
@@ -144,10 +135,8 @@ export class Queue {
     return added + fitting.length;
   }
 
-  /** Manda al historial y, con bucle de cola, de vuelta al final de las pendientes */
-  private retire(tracks: QueueTrack[], mayRepeat: boolean): void {
-    this._history.push(...tracks);
-    this._history.splice(0, Math.max(0, this._history.length - HISTORY_SIZE));
+  /** Ya sonadas: con bucle de cola, vuelven al final de las pendientes */
+  private requeue(tracks: QueueTrack[], mayRepeat: boolean): void {
     if (mayRepeat && this.loopMode === 'queue') this._upcoming.push(...tracks);
   }
 }

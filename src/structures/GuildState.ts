@@ -2,13 +2,6 @@
 import { Queue } from './Queue.js';
 import type { GuildSettings, VoiceState, PlaybackState } from '@/types';
 
-export interface GuildStateData {
-  queue: Queue;
-  voiceState: VoiceState;
-  playbackState: PlaybackState;
-  textChannelId?: string;
-}
-
 /**
  * Contenedor de todo el estado relacionado a un servidor
  * Incluye cola, conexión de voz, configuración y timestamps

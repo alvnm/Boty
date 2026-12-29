@@ -186,15 +186,6 @@ export class VoiceConnectionManager {
     return this.connections.get(guildId);
   }
 
-  isConnected(guildId: string): boolean {
-    const connection = this.connections.get(guildId);
-    return connection?.state.status === VoiceConnectionStatus.Ready;
-  }
-
-  getConnectionState(guildId: string): VoiceConnection['state']['status'] | null {
-    return this.connections.get(guildId)?.state.status ?? null;
-  }
-
   private setupConnectionListeners(guildId: string, connection: VoiceConnection, player: AudioPlayer): void {
     connection.on('stateChange', (oldState, newState) => {
       // Una conexión ya cerrada o sustituida no dice nada de la sesión actual

@@ -6,24 +6,24 @@ import type { EnvConfig } from '@/types';
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** Una variable vacía o solo con espacios se trata como no puesta (así toma su valor por defecto) */
-const vacioComoAusente = (valor: unknown): unknown =>
-  typeof valor === 'string' && valor.trim() === '' ? undefined : valor;
+const emptyAsMissing = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
 
 const envSchema = z.object({
   DISCORD_TOKEN: z.string().trim().min(1, 'DISCORD_TOKEN es obligatorio'),
   DISCORD_CLIENT_ID: z.string().trim().regex(/^\d{17,20}$/, 'DISCORD_CLIENT_ID debe ser un snowflake válido'),
-  YTMUSIC_COOKIES: z.preprocess(vacioComoAusente, z.string().optional()),
-  YTMUSIC_COOKIES_FILE: z.preprocess(vacioComoAusente, z.string().optional()),
+  YTMUSIC_COOKIES: z.preprocess(emptyAsMissing, z.string().optional()),
+  YTMUSIC_COOKIES_FILE: z.preprocess(emptyAsMissing, z.string().optional()),
   LOG_LEVEL: z.preprocess(
-    vacioComoAusente,
+    emptyAsMissing,
     z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ),
   MAX_QUEUE_SIZE: z.preprocess(
-    vacioComoAusente,
+    emptyAsMissing,
     z.coerce.number().int().min(0).default(200),
   ),
   VOICE_IDLE_TIMEOUT: z.preprocess(
-    vacioComoAusente,
+    emptyAsMissing,
     z.coerce
       .number()
       .int()
@@ -32,7 +32,7 @@ const envSchema = z.object({
       .default(300_000),
   ),
   DEFAULT_VOLUME: z.preprocess(
-    vacioComoAusente,
+    emptyAsMissing,
     z.coerce.number().min(0).max(1).default(0.5),
   ),
 });
@@ -73,9 +73,4 @@ export function getConfig(): EnvConfig {
     return loadConfig();
   }
   return cachedConfig;
-}
-
-/** Resetea el cache (útil para tests) */
-export function resetConfig(): void {
-  cachedConfig = null;
 }

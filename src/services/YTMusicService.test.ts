@@ -56,7 +56,7 @@ describe('respaldo en YouTube', () => {
   it.each([
     ['no hay canciones', []],
     ['YouTube Music falla', new Error('fetch failed')],
-  ])('busca videos cuando %s', async (_caso, song) => {
+  ])('busca videos cuando %s', async (_case, song) => {
     const { client } = searchClient({ song, video: [video('bbbbbbbbbbb', 'Video')] });
 
     const tracks = await serviceWith(client).search('cancion', 'user-1', 1);
@@ -288,7 +288,7 @@ describe('resolver un álbum', () => {
     // Así contesta YouTube a un álbum que no existe: 200 sin dirección canónica
     ['no existe', albumPage({ noindex: true })],
     ['responde 404', () => new Response('', { status: 404 })],
-  ])('dice que no se puede abrir el álbum si %s', async (_caso, answer) => {
+  ])('dice que no se puede abrir el álbum si %s', async (_case, answer) => {
     const { client, getPlaylist } = urlClient();
     const service = new YTMusicService({ createClient: () => client, fetch: albumFetch(answer) });
 
@@ -318,7 +318,7 @@ describe('resolver un álbum', () => {
     ['la respuesta no es JSON', () => new Response('<html>'), 'temporal'],
     ['la respuesta no tiene la forma esperada', () => Response.json({}), 'temporal'],
     ['YouTube limita las peticiones', () => new Response('', { status: 429 }), 'bloqueo'],
-  ])('no da el álbum por inexistente si %s', async (_caso, answer, category) => {
+  ])('no da el álbum por inexistente si %s', async (_case, answer, category) => {
     const { client } = urlClient();
     const service = new YTMusicService({ createClient: () => client, fetch: albumFetch(answer) });
 
@@ -391,7 +391,7 @@ describe('cookies', () => {
   it.each([
     ['en la variable', { cookies: HEADER }],
     ['en un archivo name=value', { cookiesFile: file('SAPISID=secreto-sapisid;\nHSID=secreto-hsid\n') }],
-  ])('acepta el formato name=value %s', async (_caso, options) => {
+  ])('acepta el formato name=value %s', async (_case, options) => {
     await expect(start(options)).resolves.toMatchObject({ cookie: HEADER });
   });
 
@@ -406,7 +406,7 @@ describe('cookies', () => {
     ['el archivo no existe', { cookiesFile: join(dir, 'no-existe.txt') }],
     ['no son de una sesión iniciada', { cookies: 'PREF=secreto-pref' }],
     ['no tienen formato de cookie', { cookies: 'basura-secreta' }],
-  ])('avisa y sigue en anónimo si %s', async (_caso, options) => {
+  ])('avisa y sigue en anónimo si %s', async (_case, options) => {
     const { cookie, warn, output } = await start(options);
 
     expect(cookie).toBeUndefined();

@@ -1,21 +1,5 @@
 // ===== VALIDADORES =====
 /**
- * Valida que el volumen esté en rango 0-100 (para input de usuario)
- */
-export function validateVolumeInput(input: string | number): number | null {
-  const num = typeof input === 'string' ? parseFloat(input) : input;
-  if (isNaN(num)) return null;
-  return Math.max(0, Math.min(100, Math.round(num)));
-}
-
-/**
- * Valida que sea un snowflake de Discord válido (17-20 dígitos)
- */
-export function isValidSnowflake(id: string): boolean {
-  return /^\d{17,20}$/.test(id);
-}
-
-/**
  * Sanitiza query de búsqueda (remueve caracteres problemáticos)
  */
 export function sanitizeSearchQuery(query: string): string {

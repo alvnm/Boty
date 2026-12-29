@@ -194,7 +194,7 @@ describe('orden de los pasos', () => {
   it.each([
     ['no está en un canal de voz', { inVoice: false }, true, 'canal de voz'],
     ['falta permiso para entrar o hablar', {}, false, 'permiso para entrar o hablar'],
-  ])('rechaza antes de confirmar y en efímero a quien %s', async (_caso, options, allowed, message) => {
+  ])('rechaza antes de confirmar y en efímero a quien %s', async (_case, options, allowed, message) => {
     const { play, steps, replies } = setup({ allowed });
 
     await play('cancion', options);
@@ -275,7 +275,7 @@ describe('qué se añade', () => {
   it.each([
     ['una canción', 1, ['nueva 1']],
     ['una playlist, en su orden', 2, ['nueva 1', 'nueva 2']],
-  ])('next coloca después de la actual %s', async (_caso, count, added) => {
+  ])('next coloca después de la actual %s', async (_case, count, added) => {
     const { play, musicService, queueManager, replies } = setup();
     musicService.resolveUrl.mockResolvedValueOnce(songs(3));
     await play(PLAYLIST);

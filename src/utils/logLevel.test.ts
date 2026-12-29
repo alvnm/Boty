@@ -1,55 +1,55 @@
 // ===== PRUEBAS: NIVEL DE LOG =====
 import { describe, it, expect, vi } from 'vitest';
-import { aplicarNivelLog } from '@/utils/logLevel.js';
+import { applyLogLevel } from '@/utils/logLevel.js';
 
-// Consola falsa: no toca la consola global de vitest. "espias" guarda las funciones originales.
-function consolaFalsa() {
-  const espias = {
+// Consola falsa: no toca la consola global de vitest. "spies" guarda las funciones originales.
+function fakeConsole() {
+  const spies = {
     debug: vi.fn(),
     log: vi.fn(),
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
   };
-  return { consola: { ...espias }, espias };
+  return { console: { ...spies }, spies };
 }
 
 /** Qué métodos siguen escribiendo tras aplicar el nivel */
-function metodosActivos(
-  consola: ReturnType<typeof consolaFalsa>['consola'],
-  espias: ReturnType<typeof consolaFalsa>['espias'],
+function activeMethods(
+  target: ReturnType<typeof fakeConsole>['console'],
+  spies: ReturnType<typeof fakeConsole>['spies'],
 ): string[] {
-  const todos = ['debug', 'log', 'info', 'warn', 'error'] as const;
-  for (const m of todos) consola[m]('prueba');
-  return todos.filter(m => espias[m].mock.calls.length > 0);
+  const all = ['debug', 'log', 'info', 'warn', 'error'] as const;
+  for (const m of all) target[m]('prueba');
+  return all.filter(m => spies[m].mock.calls.length > 0);
 }
 
-describe('aplicarNivelLog', () => {
+describe('applyLogLevel', () => {
   it('con debug deja pasar todos los mensajes', () => {
-    const { consola, espias } = consolaFalsa();
-    aplicarNivelLog(consola, 'debug');
+    const { console: target, spies } = fakeConsole();
+    applyLogLevel(target, 'debug');
 
-    expect(metodosActivos(consola, espias)).toEqual(['debug', 'log', 'info', 'warn', 'error']);
+    expect(activeMethods(target, spies)).toEqual(['debug', 'log', 'info', 'warn', 'error']);
   });
 
   it('con info oculta debug y deja log, info, warn y error', () => {
-    const { consola, espias } = consolaFalsa();
-    aplicarNivelLog(consola, 'info');
+    const { console: target, spies } = fakeConsole();
+    applyLogLevel(target, 'info');
 
-    expect(metodosActivos(consola, espias)).toEqual(['log', 'info', 'warn', 'error']);
+    expect(activeMethods(target, spies)).toEqual(['log', 'info', 'warn', 'error']);
   });
 
   it('con warn oculta debug, log e info', () => {
-    const { consola, espias } = consolaFalsa();
-    aplicarNivelLog(consola, 'warn');
+    const { console: target, spies } = fakeConsole();
+    applyLogLevel(target, 'warn');
 
-    expect(metodosActivos(consola, espias)).toEqual(['warn', 'error']);
+    expect(activeMethods(target, spies)).toEqual(['warn', 'error']);
   });
 
   it('con error solo deja error', () => {
-    const { consola, espias } = consolaFalsa();
-    aplicarNivelLog(consola, 'error');
+    const { console: target, spies } = fakeConsole();
+    applyLogLevel(target, 'error');
 
-    expect(metodosActivos(consola, espias)).toEqual(['error']);
+    expect(activeMethods(target, spies)).toEqual(['error']);
   });
 });

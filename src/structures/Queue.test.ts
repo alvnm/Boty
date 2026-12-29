@@ -20,7 +20,6 @@ function queueWith(titles: string[], { loop = 'off' as LoopMode, maxSize = 200 }
 
 const current = (queue: Queue) => queue.current?.title ?? null;
 const upcoming = (queue: Queue) => queue.upcoming.map((t) => t.title);
-const history = (queue: Queue) => queue.history.map((t) => t.title);
 
 describe('añadir', () => {
   it('la primera canción queda como actual y el resto como pendientes', () => {
@@ -112,16 +111,6 @@ describe('tabla de avance', () => {
     expect(current(queue)).toBe(expected);
   });
 
-  it('el historial guarda las 50 últimas', () => {
-    const queue = queueWith(Array.from({ length: 60 }, (_, i) => `${i}`));
-
-    for (let i = 0; i < 55; i++) queue.advance('finished');
-
-    expect(history(queue)).toHaveLength(50);
-    expect(history(queue)[0]).toBe('5');
-    expect(history(queue).at(-1)).toBe('54');
-  });
-
   it.each<[LoopMode, string | null]>([['off', null], ['track', 'a'], ['queue', 'a']])(
     'al terminar sola con bucle %s, la siguiente prevista de una sola canción es %s',
     (loop, expected) => {
@@ -132,15 +121,14 @@ describe('tabla de avance', () => {
 
 describe('saltar a una posición (1 = siguiente)', () => {
   it.each([
-    [1, 'b', ['c', 'd'], ['a']],
-    [2, 'c', ['d'], ['a', 'b']],
-    [3, 'd', [], ['a', 'b', 'c']],
-  ])('posición %i', (position, expected, rest, played) => {
+    [1, 'b', ['c', 'd']],
+    [2, 'c', ['d']],
+    [3, 'd', []],
+  ])('posición %i', (position, expected, rest) => {
     const queue = queueWith(['a', 'b', 'c', 'd']);
 
     expect(queue.jumpTo(position)?.title).toBe(expected);
     expect(upcoming(queue)).toEqual(rest);
-    expect(history(queue)).toEqual(played);
   });
 
   it('con bucle de cola las saltadas van al final, en orden', () => {
@@ -176,7 +164,7 @@ describe('vaciar y reiniciar', () => {
 
     queue.reset();
 
-    expect([current(queue), upcoming(queue), history(queue)]).toEqual([null, [], []]);
+    expect([current(queue), upcoming(queue)]).toEqual([null, []]);
     expect(queue.isEmpty).toBe(true);
   });
 });

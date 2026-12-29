@@ -214,7 +214,7 @@ describe('corte de la conexión de voz', () => {
   it.each([
     ['/stop', (context: ReturnType<typeof setup>) => context.stop()],
     ['la expulsión', (context: ReturnType<typeof setup>) => context.voiceUpdate('bot', 'voz-A', null)],
-  ])('tras un error de red, %s cancela la espera al momento', async (_accion, act) => {
+  ])('tras un error de red, %s cancela la espera al momento', async (_action, act) => {
     const context = setup();
     const { start, connection, titles, messages } = context;
     await start();
@@ -380,7 +380,7 @@ describe('cambios de voz', () => {
   it.each([
     ['antes', true],
     ['después', false],
-  ])('expulsado con el 4014 llegando %s del cambio de voz: un solo cierre', async (_cuando, closeFirst) => {
+  ])('expulsado con el 4014 llegando %s del cambio de voz: un solo cierre', async (_when, closeFirst) => {
     const { start, voiceUpdate, connection, titles, messages } = setup();
     await start();
     const kicked = () => connection().move('disconnected', { reason: WEBSOCKET_CLOSE, closeCode: 4014 });

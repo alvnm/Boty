@@ -4,10 +4,10 @@
 export type LoopMode = 'off' | 'track' | 'queue';
 
 /** Estado de reproducción */
-export type PlaybackState = 'idle' | 'playing' | 'paused' | 'buffering' | 'ended';
+export type PlaybackState = 'idle' | 'playing' | 'paused' | 'buffering';
 
 /** Fuente de la pista */
-export type TrackSource = 'youtube' | 'youtube_music' | 'soundcloud' | 'unknown';
+export type TrackSource = 'youtube' | 'youtube_music' | 'unknown';
 
 /** Metadatos básicos de una pista */
 export interface TrackMetadata {
@@ -43,24 +43,6 @@ export interface VoiceState {
   mute: boolean;
   selfDeaf: boolean;
   selfMute: boolean;
-}
-
-/** Opciones para búsqueda */
-export interface SearchOptions {
-  query: string;
-  source?: TrackSource;
-  limit?: number;
-  requestedBy: string;
-}
-
-/** Resultado de búsqueda */
-export interface SearchResult {
-  tracks: QueueTrack[];
-  playlist?: {
-    title: string;
-    url: string;
-    trackCount: number;
-  };
 }
 
 /** Configuración validada del entorno */

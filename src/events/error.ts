@@ -19,9 +19,7 @@ const warnEvent: EventModule = {
 const debugEvent: EventModule = {
   name: Events.Debug,
   execute: async (_client: Client, info: unknown) => {
-    if (process.env.LOG_LEVEL === 'debug') {
-      console.debug('[Discord.js Debug]', info);
-    }
+    console.debug('[Discord.js Debug]', info);
   },
 };
 
